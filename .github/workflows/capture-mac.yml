@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: capture-mac
+  group: capture-mac-2
   cancel-in-progress: true
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
