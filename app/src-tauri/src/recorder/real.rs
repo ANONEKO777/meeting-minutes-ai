@@ -1,4 +1,4 @@
-//! Connects the `capture` crate to the recording commands. Not declared until that crate is here.
+//! Connects the `capture` crate to the recording commands.
 
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;

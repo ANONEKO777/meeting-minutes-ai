@@ -1,7 +1,7 @@
 //! The recording commands, and the trait a recording engine implements for them.
 
+mod real;
 #[cfg(debug_assertions)]
-#[path = "recorder/stand_in.rs"]
 mod stand_in;
 
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,6 @@ pub trait Session: Send {
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
 
-#[allow(dead_code, reason = "only a real engine says these")]
 pub enum News {
     /// About every 100 ms.
     Levels(Levels),
@@ -38,7 +37,6 @@ pub enum News {
 }
 
 /// What the person should know while the recording goes on.
-#[allow(dead_code, reason = "only a real engine says these")]
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Notice {
@@ -50,7 +48,6 @@ pub enum Notice {
     Interrupted { ms: u64 },
 }
 
-#[allow(dead_code, reason = "only a real engine says these")]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Track {
@@ -59,7 +56,6 @@ pub enum Track {
 }
 
 /// Whether one kind of sound can be recorded. The page words these for the person.
-#[allow(dead_code, reason = "only a real engine says all of these")]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
@@ -125,36 +121,13 @@ pub struct Levels {
     pub system: f32,
 }
 
-/// The engine of a build that has none.
-struct NotAvailable;
-
-impl NotAvailable {
-    fn problem() -> Failure {
-        Failure::new(
-            "capture.not_available",
-            "這個版本還不能錄音。你可以匯入錄好的音檔。",
-        )
-    }
-}
-
-impl Capture for NotAvailable {
-    fn sources(&self) -> Result<Sources, Failure> {
-        Err(Self::problem())
-    }
-
-    fn start(&self, _: Request, _: Tell) -> Result<Box<dyn Session>, Failure> {
-        Err(Self::problem())
-    }
-}
-
-/// The recording engine of this build. To connect the capture crate, add it in Cargo.toml, declare
-/// `mod real` beside `stand_in`, return `real::Engine` at the end and delete `NotAvailable`.
+/// The recording engine of this build.
 pub fn engine() -> Box<dyn Capture> {
     #[cfg(debug_assertions)]
     if std::env::var_os("MMA_STAND_IN_CAPTURE").is_some() {
         return Box::new(stand_in::Silence);
     }
-    Box::new(NotAvailable)
+    Box::new(real::Engine)
 }
 
 /// What the app does with sound. A recording and the installation of an update exclude each other,
