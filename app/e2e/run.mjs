@@ -25,6 +25,13 @@ const until = async (what, check, ms = 8000) => {
   }
   throw new Error(`never happened: ${what}${last ? ` (${last})` : ""}`);
 };
+/** Playwright's WebKit says that it runs on a Mac, so the page shows and expects the Mac's key there. */
+const onMac = (s) => s.p.evaluate(() => navigator.userAgent.includes("Mac OS X"));
+/** Puts the cursor of the open text box after `at` characters, with keys. */
+const caretTo = async (s, at) => {
+  await s.p.keyboard.press("Home");
+  for (let i = 0; i < at; i++) await s.p.keyboard.press("ArrowRight");
+};
 const playing = (s) => s.p.getByRole("button", { name: "暫停（空白鍵）" }).waitFor();
 
 const LANES = {
@@ -273,11 +280,70 @@ const LANES = {
     await until("the saved text is back", async () => (await said.textContent()) === "改過的句子");
     assert.notEqual(old, "改過的句子");
   },
+  "transcript: cut a line in two, with the mouse and with the keyboard": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const saved = async () => (await mock.record("m-week")).transcript.utterances;
+    const [old] = (await saved()).slice(235, 236);
+    const box = s.p.getByLabel("這一句的文字");
+    const cut = s.p.getByRole("button", { name: /從這裡切成兩句/ });
+    const enabled = async () => (await cut.getAttribute("aria-disabled")) === "false";
+
+    await line(s, 235).locator(".said").dblclick();
+    await s.p.getByText("先把游標移到第二個人").waitFor();
+    await cut.click({ force: true });
+    assert.equal(await box.count(), 1, "a cut at the end does nothing, and the writing goes on");
+    const { x, y } = await box.boundingBox();
+    await s.p.mouse.click(x + 78, y + 12);
+    await until("the button can be pressed", enabled);
+    const at = await box.evaluate((el) => el.selectionStart);
+    assert.ok(at > 2 && at < 8, `the press put the cursor inside: ${at}`);
+    await cut.dblclick();
+    await until("the backend has two lines", async () => (await saved()).length === 621);
+    const [first, second] = (await saved()).slice(235, 237);
+    assert.deepEqual([first.id, first.text + second.text, first.end_ms, second.end_ms], [old.id, old.text, second.start_ms, old.end_ms]);
+    assert.equal(await box.count(), 0, "the second press opens nothing");
+    await until("the second half has the focus", () => s.p.evaluate(() => document.activeElement?.id === "line-236"));
+
+    await s.p.keyboard.press("s");
+    await s.p.getByRole("menuitemradio", { name: "淑芬" }).click();
+    await until("only the second half has the new speaker", async () => {
+      const [a, b] = (await saved()).slice(235, 237);
+      return a.speaker_id === old.speaker_id && b.speaker_id === "s5";
+    });
+    await line(s, 236).locator(".said").click();
+    await playing(s);
+    await s.p.locator("[data-line='236'][aria-current]").waitFor();
+    assert.ok(Math.abs((await seconds(s)) - second.start_ms / 1000) < 2, "it plays from the cut");
+    await s.p.getByRole("button", { name: "暫停（空白鍵）" }).click();
+
+    await line(s, 10).focus();
+    await s.p.keyboard.press("F2");
+    await box.fill("好，先這樣。那我明天寄給你");
+    await caretTo(s, 6);
+    await s.p.keyboard.press((await onMac(s)) ? "Meta+Enter" : "Control+Enter");
+    await until("the new words are cut", async () => (await saved()).slice(10, 12).map((u) => u.text).join("|") === "好，先這樣。|那我明天寄給你");
+    assert.deepEqual([await line(s, 10).locator(".said").textContent(), await line(s, 11).locator(".said").textContent()], ["好，先這樣。", "那我明天寄給你"]);
+    assert.equal((await saved()).length, 622);
+  },
+  "transcript: a decision about a cut line shows both halves": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const { transcript, minutes } = await mock.record("m-week");
+    const i = transcript.utterances.findIndex((u) => u.id === minutes.decisions[0].evidence[0]);
+    await line(s, i).locator(".said").dblclick();
+    const box = s.p.getByLabel("這一句的文字");
+    await box.fill("這版先不做。好，我同意");
+    await caretTo(s, 6);
+    await s.p.getByRole("button", { name: /從這裡切成兩句/ }).click();
+    await tab(s, "會議紀錄");
+    const sources = s.id("item-d1").getByRole("button", { name: /聽原話/ });
+    await until("both halves are shown", async () => (await sources.count()) === 2);
+    assert.match(await sources.nth(1).getAttribute("title"), /：好，我同意$/);
+    await until("the backend agrees", async () => (await mock.record("m-week")).minutes.decisions[0].evidence.length === 2);
+  },
   "transcript: search": async (s) => {
     await s.open("meeting/m-week");
     await s.id("lines").waitFor();
-    // Playwright's WebKit says that it runs on a Mac, so the page shows and expects the Mac's key there.
-    const mac = await s.p.evaluate(() => navigator.userAgent.includes("Mac OS X"));
+    const mac = await onMac(s);
     assert.match(await s.id("search").getAttribute("placeholder"), mac ? /⌘F/ : /Ctrl\+F/);
     await s.p.keyboard.press(mac ? "Meta+f" : "Control+f");
     await s.p.keyboard.type("kubernetes");

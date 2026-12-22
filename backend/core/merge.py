@@ -2,8 +2,8 @@
 
 What a rerun does with a person's work:
 
-* An utterance a person changed (`origin` user) keeps its id, time, speaker and text, and owns its
-  stretch of its track. Freshly recognised text that falls inside that stretch is dropped.
+* An utterance a person changed or cut (`origin` user) keeps its id, time, speaker and text, and
+  owns its stretch of its track. Freshly recognised text that falls inside that stretch is dropped.
 * A new utterance takes the id of the old one it repeats, or of the one that covered the same
   stretch, so decisions and action items still point at the right place.
 * A fresh speaker takes the id and name of the old speaker who said the same stretches. When the

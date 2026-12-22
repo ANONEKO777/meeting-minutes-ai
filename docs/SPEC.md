@@ -52,6 +52,7 @@
 | `PATCH /api/meetings/{id}/speakers/{sid}` | `{"name"}` | core |
 | `POST /api/meetings/{id}/speakers/merge` | `{"from","into"}` | core |
 | `PATCH /api/meetings/{id}/utterances/{uid}` | `{"text"?,"speaker_id"?}`，改完 `origin` 是 `user` | core |
+| `POST /api/meetings/{id}/utterances/{uid}/split` | `{"at","new_id"}` → `Transcript`，把一句切成兩句，見下 | core |
 | `PUT /api/meetings/{id}/minutes` | 整份 `Minutes`，使用者改過的項目 `origin` 是 `user` | core |
 | `GET /api/meetings/{id}/export?format=` | `md`、`docx`、`srt`、`vtt`、`mindmap.md` | core |
 | `GET /api/jobs/{id}/events` | SSE，見下 | core |
@@ -64,6 +65,8 @@
 工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。`done` 帶 `{"skipped":[步驟]}`，列出因為缺少元件而沒做的步驟；`failed` 帶 `{"error":{"code","message"}}`。沒做的步驟和失敗原因也會留在 `Meeting.last_run`，關掉 App 再打開還看得到；取消的工作不改它。
 
 會議內容的 `active_job` 是工作 id 或 null。修改說話者與逐字稿的請求都回傳整份 `Transcript`。有麥克風音軌時，`speaker_count` 包含使用者自己。`GET /api/setup` 的欄位以 `backend/api/setup.py` 為準，其中 `active_download` 是還沒結束的下載工作 id 或 null。對同一場會議再次呼叫 `/api/live/{id}/start` 會成功，因為頁面重新載入後要接回字幕。
+
+切開一句話時，`at` 是前半句的字數（Unicode 字元，不是 UTF-16），`new_id` 是頁面替後半句取的 id，同一個 `new_id` 送兩次只會切一次。前半句保留原來的 id，切開的時間依字數比例計算，兩句的 `origin` 都是 `user`，所以重新整理時會保留。指向原句的決議、待辦、重點與問題，改成兩句都指；專有名詞的 `first` 仍指前半句。前後任一邊沒有字時回傳 `nothing_to_split`，整理進行中時回傳 `meeting_busy`。
 
 心智圖與發言時間統計由 `Transcript` 和 `Minutes` 推算，不另外存檔。
 

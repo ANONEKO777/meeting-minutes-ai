@@ -26,6 +26,47 @@ export const editLine = (t: Transcript, id: UtteranceId, change: Partial<Pick<Ut
   utterances: t.utterances.map((u) => (u.id === id ? { ...u, ...change, origin: "user" } : u)),
 });
 
+export interface Cut {
+  readonly text: string;
+  /** How many characters of `text` go to the first half, counted the way the backend does, not in UTF-16 units. */
+  readonly at: number;
+}
+
+const WORDS = /[\p{L}\p{N}]/u;
+
+/** The cut of what stands in the editor at `caret`, or null where one side would have no words. */
+export function cutAt(written: string, caret: number): Cut | null {
+  if (!WORDS.test(written.slice(0, caret)) || !WORDS.test(written.slice(caret))) return null;
+  return { text: written.trim(), at: [...written.slice(0, caret).trimStart()].length };
+}
+
+/** The first half keeps the id. Both get the times that the backend gives them. */
+export function splitLine(t: Transcript, id: UtteranceId, at: number, new_id: UtteranceId): Transcript {
+  const utterances = t.utterances.flatMap((u): readonly Utterance[] => {
+    if (u.id !== id) return [u];
+    const chars = [...u.text];
+    const cut_ms = u.start_ms + Math.floor(((u.end_ms - u.start_ms) * at) / chars.length);
+    const half = (from: number, to?: number) => ({ ...u, text: chars.slice(from, to).join("").trim(), origin: "user" as const });
+    return [
+      { ...half(0, at), end_ms: cut_ms },
+      { ...half(at), id: new_id, start_ms: cut_ms },
+    ];
+  });
+  return { ...t, utterances: utterances.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms) };
+}
+
+/** What a cut does to everything that pointed at the line. */
+export function citeBothHalves(m: Minutes, first: UtteranceId, second: UtteranceId): Minutes {
+  const cite = <T extends Note>(notes: readonly T[]): readonly T[] => notes.map((n) => ({ ...n, evidence: n.evidence.flatMap((e) => (e === first ? [first, second] : [e])) }));
+  return {
+    ...m,
+    decisions: cite(m.decisions),
+    open_questions: cite(m.open_questions),
+    action_items: cite(m.action_items),
+    chapters: m.chapters.map((c) => ({ ...c, points: cite(c.points) })),
+  };
+}
+
 export type NoteList = "decisions" | "open_questions";
 
 /** Changes the text of a decision, an open question, a point or an action item, whichever has `id`. */

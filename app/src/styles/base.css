@@ -178,10 +178,11 @@ select:disabled {
   background: var(--paper);
   white-space: nowrap;
 }
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--hover);
 }
 .btn:disabled,
+.btn[aria-disabled="true"],
 .icon-btn:disabled {
   opacity: 0.45;
 }
@@ -296,6 +297,20 @@ select:disabled {
   resize: none;
   overflow: hidden;
   outline: none;
+}
+.editor-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.editor-action .btn {
+  min-height: 28px;
+  font-size: 13px;
+}
+.editor-action kbd {
+  font: inherit;
+  color: var(--ink-3);
 }
 span.editable:has(textarea),
 .line > .grow {

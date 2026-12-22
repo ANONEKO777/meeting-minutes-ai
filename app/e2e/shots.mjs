@@ -74,6 +74,17 @@ const SCREENS = {
     await s.open("meeting/m-week");
     await s.p.locator("[data-line='8'] .said").dblclick();
   },
+  "28-transcript-cut": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.locator("[data-line='8'] .said").dblclick();
+    await s.p.keyboard.press("Home");
+    for (let i = 0; i < 6; i++) await s.p.keyboard.press("ArrowRight");
+  },
+  "29-transcript-cut-done": async (s) => {
+    await SCREENS["28-transcript-cut"](s);
+    await s.p.getByRole("button", { name: /從這裡切成兩句/ }).click();
+    await s.p.keyboard.press("s");
+  },
   "15-speaker-menu": async (s) => {
     await s.open("meeting/m-week");
     await s.p.locator(".line.first .who").nth(1).click();

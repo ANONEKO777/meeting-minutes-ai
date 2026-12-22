@@ -1,9 +1,9 @@
 import { type KeyboardEvent, type MouseEvent, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown, ChevronUp, Gavel, ListTodo, LocateFixed, Pencil, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Gavel, ListTodo, LocateFixed, Pencil, Scissors, Search, X } from "lucide-react";
 import { COMMAND_KEY, OS, hasCommandKey } from "../api/platform";
-import { type MeetingId, type Minutes, type Speaker, type SpeakerId, type Transcript, type Utterance, readItemId } from "../api/types";
-import { addItem, editLine, mergeOwner, mergeSpeakers, renameSpeaker } from "../logic/edits";
+import { type MeetingId, type Minutes, type Speaker, type SpeakerId, type Transcript, type Utterance, type UtteranceId, readItemId, readUtteranceId } from "../api/types";
+import { type Cut, addItem, citeBothHalves, cutAt, editLine, mergeOwner, mergeSpeakers, renameSpeaker, splitLine } from "../logic/edits";
 import { clock, nameOf, slotOf, speakerName } from "../logic/format";
 import { findLines, lineAt, pieces } from "../logic/lines";
 import { useApp } from "../state/app";
@@ -47,8 +47,10 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
 
   const show = useCallback((i: number, block: ScrollLogicalPosition = "center") => document.getElementById(rowId(i))?.scrollIntoView({ block }), []);
 
+  /** The line under the first press of a click. A double click is about that line only, so it must stay where it is, and a line that moves under the second press is not meant. */
+  const pressed = useRef(-1);
   useEffect(() => {
-    if (visible && current >= 0 && follow && writing < 0) show(current, "center");
+    if (visible && current >= 0 && follow && writing < 0) show(current, current === pressed.current ? "nearest" : "center");
     // Following starts again with the next line, not when editing ends.
   }, [current, follow, show, visible]);
   useEffect(() => setFollow(true), [jumps]);
@@ -104,7 +106,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     const line = lines[i];
     if (!line) return;
     openMenu(anchor, "這一句", [
-      { label: "修改文字", icon: <Pencil size={15} />, disabled: editing.locked, run: () => setWriting(i) },
+      { label: "修改文字或切成兩句", icon: <Pencil size={15} />, disabled: editing.locked, run: () => setWriting(i) },
       { label: "加為決議", icon: <Gavel size={15} />, disabled: editing.locked || !minutes, run: () => keep(line, "decisions") },
       { label: "加為待辦", icon: <ListTodo size={15} />, disabled: editing.locked || !minutes, run: () => keep(line, "action_items") },
     ]);
@@ -118,7 +120,8 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     const at = rowOf(e.target);
     if (!at || !(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLElement>("[data-do]");
-    if (!button) return;
+    if (e.detail === 1) pressed.current = button ? at.i : -1;
+    if (!button || (e.detail > 1 && pressed.current !== at.i)) return;
     setActive(at.i);
     switch (button.dataset["do"]) {
       case "play":
@@ -135,7 +138,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
   };
   const onDoubleClick = (e: MouseEvent) => {
     const at = rowOf(e.target);
-    if (at && !editing.locked && e.target instanceof Element && e.target.closest(".said")) setWriting(at.i);
+    if (at && at.i === pressed.current && !editing.locked && e.target instanceof Element && e.target.closest(".said")) setWriting(at.i);
   };
   const focusRow = (i: number) => {
     const to = Math.min(lines.length - 1, Math.max(0, i));
@@ -169,6 +172,32 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     },
     [api, id, editing],
   );
+  const secondHalf = useRef<UtteranceId | null>(null);
+  const split = useCallback(
+    (line: Utterance, { text, at }: Cut) => {
+      const new_id = readUtteranceId(crypto.randomUUID(), "new line");
+      const changed = text !== line.text;
+      secondHalf.current = new_id;
+      editing.transcript(
+        (t) => splitLine(changed ? editLine(t, line.id, { text }) : t, line.id, at, new_id),
+        async () => {
+          if (changed) await api.editLine(id, line.id, { text });
+          await api.splitLine(id, line.id, at, new_id);
+        },
+        (m) => citeBothHalves(m, line.id, new_id),
+      );
+    },
+    [api, id, editing],
+  );
+  useEffect(() => {
+    const i = lines.findIndex((l) => l.id === secondHalf.current);
+    if (i < 0) return;
+    secondHalf.current = null;
+    focusRow(i);
+  }, [lines]);
+  useEffect(() => {
+    if (writing >= 0) show(writing, "nearest");
+  }, [writing, show]);
   const stopWriting = useCallback((i: number) => {
     setWriting(-1);
     window.setTimeout(() => {
@@ -199,6 +228,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
                     found={i === hits[hit]}
                     writing={i === writing}
                     onSave={saveText}
+                    onSplit={split}
                     onClose={stopWriting}
                   />
                 );
@@ -250,11 +280,12 @@ interface RowProps {
   readonly found: boolean;
   readonly writing: boolean;
   readonly onSave: (line: Utterance, text: string) => void;
+  readonly onSplit: (line: Utterance, cut: Cut) => void;
   readonly onClose: (i: number) => void;
 }
 
 /** One of up to thousands, so it has few elements and no handlers of its own: the list reads `data-do`. */
-const Row = memo(function Row({ i, line, name, slot, first, current, active, query, found, writing, onSave, onClose }: RowProps) {
+const Row = memo(function Row({ i, line, name, slot, first, current, active, query, found, writing, onSave, onSplit, onClose }: RowProps) {
   return (
     <li id={rowId(i)} data-line={i} tabIndex={active ? 0 : -1} aria-current={current || undefined} className={cx("line", first && "first", current && "current", found && "found")}>
       <button type="button" className="time" data-do="play" tabIndex={-1} aria-label={`從 ${clock(line.start_ms)} 播放`}>
@@ -264,7 +295,21 @@ const Row = memo(function Row({ i, line, name, slot, first, current, active, que
         {name}
       </button>
       {writing ? (
-        <TextEditor label="這一句的文字" value={line.text} onSave={(text) => onSave(line, text)} onClose={() => onClose(i)} />
+        <TextEditor
+          label="這一句的文字"
+          value={line.text}
+          onSave={(text) => onSave(line, text)}
+          onClose={() => onClose(i)}
+          action={{
+            label: "從這裡切成兩句",
+            hint: "這一句有兩個人說話？先把游標移到第二個人開始說的地方。",
+            icon: <Scissors size={15} />,
+            at: (text, caret) => {
+              const cut = cutAt(text, caret);
+              return cut && (() => onSplit(line, cut));
+            },
+          }}
+        />
       ) : (
         <span className="said" data-do="play">
           {query === "" ? line.text : pieces(line.text, query).map((p, k) => (p.hit ? <mark key={k}>{p.text}</mark> : p.text))}
