@@ -1,1 +1,0 @@
-{ "productName": "ci-stand-in", "version": "0.0.0", "identifier": "app.meetingminutesai.standin", "build": { "frontendDist": "../dist" }, "app": { "windows": [] }, "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] } }
