@@ -25,6 +25,7 @@
 | `meeting.json` | `Meeting` | 後端 `MeetingStore` |
 | `mic.pcm`、`system.pcm` | 16 kHz、單聲道、s16le、無檔頭，只往後加。兩軌的第 0 個取樣是同一時刻，沒有聲音時補零 | Rust 錄音端 |
 | `recording.json` | `{"schema_version":1,"state":"recording"｜"stopped","dropped_ms":n}`，以換名方式覆寫 | Rust 錄音端 |
+| `source.json` | 匯入檔的路徑、大小與修改時間，只有匯入的會議才有 | 後端 `MeetingStore` |
 | `audio.wav` | 16 kHz 單聲道，播放與辨識共用 | 後端 AUDIO 步驟 |
 | `cache/<step>.json` | 每一步的結果，附輸入指紋。指紋相同就跳過 | 後端管線 |
 | `transcript.json` | `Transcript` | 後端 `MeetingStore` |
@@ -60,7 +61,9 @@
 | `GET /api/setup` | 硬體、建議的設定檔、每個模型的大小、授權與狀態 | manager |
 | `POST /api/setup/downloads` | `{"ids":[...]}` → `{"job_id"}`，事件格式和工作相同 | manager |
 
-工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。
+工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。`done` 帶 `{"skipped":[步驟]}`，列出因為缺少元件而沒做的步驟；`failed` 帶 `{"error":{"code","message"}}`。
+
+會議內容的 `active_job` 是工作 id 或 null。修改說話者與逐字稿的請求都回傳整份 `Transcript`。有麥克風音軌時，`speaker_count` 包含使用者自己。`GET /api/setup` 的欄位以 `backend/api/setup.py` 的 `_setup_json` 為準。
 
 心智圖與發言時間統計由 `Transcript` 和 `Minutes` 推算，不另外存檔。
 

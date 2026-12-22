@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.errors import AppError
+from backend.core.ports import Cancelled
 from backend.manager.archive import unpack
 from backend.manager.folders import (
     Folders,
@@ -46,10 +47,6 @@ _RETRIED_STATUS = frozenset({408, 425, 429})
 _HELD_BY_A_READER = frozenset({5, 32, 33, 145})
 
 log = logging.getLogger(__name__)
-
-
-class Cancelled(Exception):
-    """The person stopped the download. What is on disk stays for the next one."""
 
 
 class Phase(StrEnum):

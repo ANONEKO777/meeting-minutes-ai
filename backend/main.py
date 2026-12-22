@@ -21,7 +21,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import APIRouter, FastAPI
 
-from backend.api import errors, jobs, meetings
+from backend.api import errors, jobs, meetings, setup
 from backend.api.auth import Guard, GuardConfig, app_origins, local_hosts, new_token
 from backend.api.services import Services
 from backend.core import codec, parent_watch
@@ -34,6 +34,7 @@ from backend.core.process_guard import stop_children_on_signals
 from backend.core.store import MeetingStore
 from backend.engines.paths import clear_abandoned_work
 from backend.engines.settings import EngineSettings, build_ports
+from backend.manager.folders import Folders
 
 APP_DIR = "meeting-minutes-ai"
 USER_DATA_ENV = "MMA_USER_DATA"
@@ -97,7 +98,10 @@ class Part:
 
 def other_parts(services: Services) -> list[Part]:
     """Where live captions and the setup page are connected."""
-    return []
+    folders = Folders(services.user_data)
+    return [
+        Part(setup.router(folders, lambda work: services.jobs.submit(work, uses_model=False).id)),
+    ]
 
 
 def create_app(

@@ -12,7 +12,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from backend.core.errors import AppError
-from backend.manager.download import Cancelled, Progress, install
+from backend.core.ports import Cancelled
+from backend.manager.download import Progress, install
 from backend.manager.folders import Folders, fetched_bytes, find
 from backend.manager.hardware import Hardware, this_machine
 from backend.manager.profiles import Selection, select
