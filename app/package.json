@@ -15,7 +15,7 @@
     "shots": "npm run build:mock && node e2e/shots.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.4",
+    "@tauri-apps/api": "~2.12.4",
     "lucide-react": "^1.69.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
