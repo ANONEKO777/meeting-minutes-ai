@@ -7,6 +7,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from typing import TypeVar
 
 from backend.core.errors import AppError
 from backend.core.model import (
@@ -17,6 +18,8 @@ from backend.core.model import (
     Minutes,
     Note,
     Origin,
+    Removed,
+    Span,
     Term,
     Transcript,
 )
@@ -35,6 +38,7 @@ from backend.minutes.extract import (
     read_notes,
     read_tasks,
 )
+from backend.minutes.figures import figures
 from backend.minutes.merge import (
     Decision,
     Judge,
@@ -48,8 +52,8 @@ from backend.minutes.timeline import Timeline
 from backend.minutes.wording import likeness
 
 log = logging.getLogger(__name__)
+Item = TypeVar("Item", Note, ActionItem)
 
-GAP_TITLE = "這一段沒有整理成功"
 _STEPS_AFTER_BLOCKS = 3
 
 
@@ -153,14 +157,15 @@ def _read_all(
 
 @dataclass(frozen=True, slots=True)
 class _ByHand:
-    """What the person wrote in the last minutes. `points` come with the chapter they were in, and
-    `summary` is None when the model wrote it."""
+    """What the person wrote in the last minutes, and what they deleted. `points` come with the
+    chapter they were in, and `summary` is None when the model wrote it."""
 
     decisions: tuple[Note, ...] = ()
     action_items: tuple[ActionItem, ...] = ()
     open_questions: tuple[Note, ...] = ()
     points: tuple[tuple[Chapter, Note], ...] = ()
     summary: str | None = None
+    removed: Removed = Removed()
 
     @classmethod
     def of(cls, keep: Minutes | None) -> _ByHand:
@@ -177,10 +182,13 @@ class _ByHand:
                 if point.origin is Origin.USER
             ),
             keep.summary if keep.summary_origin is Origin.USER else None,
+            keep.removed,
         )
 
     def fresh_ids(self) -> Iterator[ItemId]:
+        gone = self.removed
         items = (*self.decisions, *self.action_items, *self.open_questions)
+        items += (*gone.decisions, *gone.action_items, *gone.open_questions, *gone.points)
         taken = {item.id for item in items} | {point.id for _, point in self.points}
         return (each for n in itertools.count(1) if (each := ItemId(f"i{n}")) not in taken)
 
@@ -207,28 +215,26 @@ class _Assembly:
         hand = _ByHand.of(self._keep)
         ids = hand.fresh_ids()
         decisions = [
-            *hand.decisions,
-            *(
-                Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
-                for each in decided
-                if not self._already(hand.decisions, each.found)
-            ),
+            Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
+            for each in decided
+            if not self._already(hand.decisions, each.found)
         ]
         action_items = [
-            *hand.action_items,
-            *(
-                _action_item(next(ids), task)
-                for task in tasks
-                if not self._already(hand.action_items, task)
-            ),
+            _action_item(next(ids), task)
+            for task in tasks
+            if not self._already(hand.action_items, task)
         ]
         open_questions = [
+            Note(next(ids), item.text, item.evidence, Origin.MODEL)
+            for item in questions
+            if not self._already(hand.open_questions, item)
+        ]
+        gone = hand.removed
+        decisions = [*hand.decisions, *self._not_removed(decisions, gone.decisions)]
+        action_items = [*hand.action_items, *self._not_removed(action_items, gone.action_items)]
+        open_questions = [
             *hand.open_questions,
-            *(
-                Note(next(ids), item.text, item.evidence, Origin.MODEL)
-                for item in questions
-                if not self._already(hand.open_questions, item)
-            ),
+            *self._not_removed(open_questions, gone.open_questions),
         ]
         decisions.sort(key=self._place)
         action_items.sort(key=self._place)
@@ -236,12 +242,12 @@ class _Assembly:
 
         topics = [topic for each in reading.notes for topic in each.topics]
         grouped = group(self._chat, topics, self._timeline)
-        chapters = self._chapters(grouped, reading.failed, hand.points, ids)
+        chapters = self._chapters(grouped, hand, ids)
         self._step()
 
         summary = hand.summary
         if summary is None:
-            summary = self._summary(chapters, decisions, open_questions, reading.failed)
+            summary = self._summary(chapters, decisions, open_questions)
         self._step()
         return Minutes(
             summary,
@@ -251,6 +257,8 @@ class _Assembly:
             tuple(action_items),
             tuple(open_questions),
             self._terms([term for each in reading.notes for term in each.terms]),
+            gone,
+            tuple(Span(block.start_ms, block.end_ms) for block in reading.failed),
         )
 
     def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
@@ -284,36 +292,57 @@ class _Assembly:
         written = [Found(each.text, each.evidence) for each in by_hand]
         return any(same(each) for each in candidates(item, written))
 
+    def _not_removed(self, items: Sequence[Item], removed: Sequence[Item]) -> list[Item]:
+        """`items` without those the person deleted before. To lose a new item that is true is
+        worse than to show a deleted one again, so unlike `_already` this takes an item about the
+        same lines that says anything else, such as another date or owner, for a new one."""
+
+        def deleted(item: Item) -> bool:
+            new, lines = Found(item.text, item.evidence), set(item.evidence)
+            old = [
+                Found(each.text, each.evidence)
+                for each in removed
+                if _terms_of_task(each) == _terms_of_task(item)
+                # An edit of the transcript may have taken all its lines away.
+                and (not each.evidence or lines & set(each.evidence))
+            ]
+            if any(likeness(new.text, each.text) == 1 for each in old):
+                return True
+            alike = [e for e in old if e.evidence and figures(e.text) == figures(new.text)]
+            return any(
+                self._judge.relation(each, new) is Relation.SAME for each in candidates(new, alike)
+            )
+
+        return [item for item in items if not deleted(item)]
+
     def _chapters(
-        self,
-        topics: Sequence[Topic],
-        failed: Sequence[Block],
-        user_points: Sequence[tuple[Chapter, Note]],
-        ids: Iterator[ItemId],
+        self, topics: Sequence[Topic], hand: _ByHand, ids: Iterator[ItemId]
     ) -> list[Chapter]:
         timeline = self._timeline
         chapters: list[Chapter] = []
-        by_hand = [point for _, point in user_points]
+        by_hand = [point for _, point in hand.points]
         for topic in topics:
             lines = [each for point in topic.points for each in point.evidence]
-            points = tuple(
+            points = [
                 Note(next(ids), point.text, point.evidence, Origin.MODEL)
                 for point in topic.points
                 if not _repeats(point, by_hand)
-            )
+            ]
+            points = tuple(self._not_removed(points, hand.removed.points))
             chapters.append(
                 Chapter(
                     next(ids), topic.title, timeline.start_ms(lines), timeline.end_ms(lines), points
                 )
             )
-        for block in failed:
-            chapters.append(Chapter(next(ids), GAP_TITLE, block.start_ms, block.end_ms, ()))
+        if not chapters:
+            before = dict.fromkeys(chapter for chapter, _ in hand.points)
+            chapters = [replace(chapter, id=next(ids), points=()) for chapter in before]
         chapters.sort(key=lambda chapter: chapter.start_ms)
         chapters = [
             replace(chapter, end_ms=max(chapter.start_ms, min(chapter.end_ms, after.start_ms)))
             for chapter, after in itertools.pairwise(chapters)
         ] + chapters[-1:]
-        for old, point in user_points:
+        for old, point in hand.points:
             start = old.start_ms
             at = max(
                 (n for n, chapter in enumerate(chapters) if chapter.start_ms <= start), default=0
@@ -326,9 +355,8 @@ class _Assembly:
         chapters: Sequence[Chapter],
         decisions: Sequence[Note],
         open_questions: Sequence[Note],
-        failed: Sequence[Block],
     ) -> str:
-        titles = [chapter.title for chapter in chapters if chapter.title != GAP_TITLE]
+        titles = [chapter.title for chapter in chapters]
         record = ["談到的主題：", *(f"- {title}" for title in titles)]
         if not decisions:
             # A point holds what was true at that moment, also when it was overturned later.
@@ -340,9 +368,6 @@ class _Assembly:
             text = f"這場會議談了{'、'.join(titles)}。"
             if decisions:
                 text += f"決議：{'；'.join(item.text for item in decisions)}。"
-        if failed:
-            spans = "、".join(f"{_clock(b.start_ms)} 到 {_clock(b.end_ms)}" for b in failed)
-            text += f"（{spans} 沒有整理成功，摘要不包含這些部分。）"
         return text
 
     def _terms(self, found: Sequence[tuple[str, str]]) -> tuple[Term, ...]:
@@ -384,6 +409,10 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
     )
 
 
+def _terms_of_task(item: Note | ActionItem) -> tuple[str | None, ...]:
+    return (item.owner, item.owner_text, item.due) if isinstance(item, ActionItem) else ()
+
+
 def _is_a_task(decision: Found, tasks: Sequence[FoundTask]) -> bool:
     """The model sometimes lists who does what among the decisions as well."""
     lines = set(decision.evidence)
@@ -406,9 +435,3 @@ def _repeats(point: Found, by_hand: Sequence[Note]) -> bool:
         likeness(point.text, each.text) > (0.3 if lines & set(each.evidence) else 0.6)
         for each in by_hand
     )
-
-
-def _clock(ms: int) -> str:
-    minutes, seconds = divmod(ms // 1000, 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"

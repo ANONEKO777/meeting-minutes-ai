@@ -15,6 +15,7 @@ from backend.core.model import (
     ActionStatus,
     Meeting,
     Minutes,
+    Note,
     SpeakerId,
     Transcript,
     Utterance,
@@ -29,6 +30,10 @@ _MARKDOWN = re.compile(r"([\\`*_\[\]<>|#])")
 _LINE_START = re.compile(r"^(\d+)([.)])|^([-+=])", re.MULTILINE)
 _NOT_IN_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _FONT = "Microsoft JhengHei"
+_DRAFT = (
+    "由電腦上的模型根據逐字稿整理，可能有錯。"
+    "重要的決議和待辦，請依後面方括號裡的時間，對照文末的逐字稿。"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +45,17 @@ class Content:
     def speaker(self, id: SpeakerId | None) -> str:
         found = next((s for s in self.transcript.speakers if s.id == id), None)
         return "未知說話者" if found is None else found.name or found.label
+
+    def cited(self, text: str, item: Note | ActionItem) -> str:
+        """With the times of its lines, written the way the transcript below writes them."""
+        said = [
+            f"[{_clock(u.start_ms)}]" for u in self.transcript.utterances if u.id in item.evidence
+        ]
+        return " ".join([text, *said])
+
+    def gaps(self) -> list[str]:
+        spans = () if self.minutes is None else self.minutes.gaps
+        return [f"{_clock(span.start_ms)} 到 {_clock(span.end_ms)}" for span in spans]
 
 
 def _clock(ms: int) -> str:
@@ -86,11 +102,18 @@ def _lines(content: Content) -> Iterator[_Line]:
     people = "、".join(content.speaker(s.id) for s in content.transcript.speakers)
     yield _Line("item", people or "未知", "說話者：")
     if minutes is not None:
+        yield _Line("item", _DRAFT, "整理方式：")
+        if gaps := content.gaps():
+            text = f"{'、'.join(gaps)}。這份紀錄可能漏掉這些時間談的事，請看逐字稿。"
+            yield _Line("item", text, "沒有整理成功：")
         yield _Line("heading", "摘要")
         yield _Line("text", minutes.summary or "沒有摘要")
         sections = [
-            ("決議", [note.text for note in minutes.decisions]),
-            ("待辦事項", [_action(content, item) for item in minutes.action_items]),
+            ("決議", [content.cited(note.text, note) for note in minutes.decisions]),
+            (
+                "待辦事項",
+                [content.cited(_action(content, item), item) for item in minutes.action_items],
+            ),
         ]
         for name, items in sections:
             yield _Line("heading", name)
@@ -102,7 +125,9 @@ def _lines(content: Content) -> Iterator[_Line]:
             yield from (_Line("item", point.text) for point in chapter.points)
         if minutes.open_questions:
             yield _Line("heading", "待確認的問題")
-            yield from (_Line("item", note.text) for note in minutes.open_questions)
+            yield from (
+                _Line("item", content.cited(note.text, note)) for note in minutes.open_questions
+            )
         if minutes.terms:
             yield _Line("heading", "名詞")
             yield _Line("text", "、".join(term.text for term in minutes.terms))
@@ -187,6 +212,9 @@ def mindmap(content: Content) -> bytes:
     if minutes.action_items:
         out.append("\n## 待辦事項\n")
         out += [f"- {_escaped(_action(content, item))}" for item in minutes.action_items]
+    if gaps := content.gaps():
+        out.append("\n## 沒有整理成功的部分\n")
+        out += [f"- {gap}" for gap in gaps]
     return ("\n".join(out) + "\n").encode()
 
 

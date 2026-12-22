@@ -109,6 +109,19 @@ export interface Term {
   readonly first: UtteranceId;
 }
 
+/** What a person deleted, as it stood, so that the next run leaves it out. */
+export interface Removed {
+  readonly points: readonly Note[];
+  readonly decisions: readonly Note[];
+  readonly action_items: readonly ActionItem[];
+  readonly open_questions: readonly Note[];
+}
+
+export interface Span {
+  readonly start_ms: number;
+  readonly end_ms: number;
+}
+
 export interface Minutes {
   readonly summary: string;
   readonly summary_origin: Origin;
@@ -117,6 +130,9 @@ export interface Minutes {
   readonly action_items: readonly ActionItem[];
   readonly open_questions: readonly Note[];
   readonly terms: readonly Term[];
+  readonly removed: Removed;
+  /** The stretches the model could not read, at least in part, so something may be missing. */
+  readonly gaps: readonly Span[];
 }
 
 export interface MeetingDetail {
@@ -165,23 +181,26 @@ const readTranscript = object<Transcript>({
 
 const note = { id: readItemId, text, evidence: list(readUtteranceId), origin: oneOf(ORIGINS) };
 const readNotes = list(object<Note>(note));
+const readActionItems = list(
+  object<ActionItem>({
+    ...note,
+    owner: orNull(readSpeakerId),
+    owner_text: orNull(text),
+    due: orNull(text),
+    status: oneOf(ACTION_STATUSES),
+  }),
+);
 
 export const readMinutes = object<Minutes>({
   summary: text,
   summary_origin: oneOf(ORIGINS),
   chapters: list(object<Chapter>({ id: readItemId, title: text, start_ms: number, end_ms: number, points: readNotes })),
   decisions: readNotes,
-  action_items: list(
-    object<ActionItem>({
-      ...note,
-      owner: orNull(readSpeakerId),
-      owner_text: orNull(text),
-      due: orNull(text),
-      status: oneOf(ACTION_STATUSES),
-    }),
-  ),
+  action_items: readActionItems,
   open_questions: readNotes,
   terms: list(object<Term>({ text, kind: text, count: number, first: readUtteranceId })),
+  removed: object<Removed>({ points: readNotes, decisions: readNotes, action_items: readActionItems, open_questions: readNotes }),
+  gaps: list(object<Span>({ start_ms: number, end_ms: number })),
 });
 
 export const readDetail = object<MeetingDetail>({

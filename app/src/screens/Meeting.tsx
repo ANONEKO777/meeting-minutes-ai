@@ -153,6 +153,11 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
     setTab("transcript");
   }, []);
 
+  const readAt = (ms: number) => {
+    // At 0 the player counts as not started, and the transcript would not go to its first line.
+    player.seek(Math.max(1, ms));
+    openTranscript("");
+  };
   const showTranscript = useCallback(() => setTab("transcript"), []);
   const onTabKey = (e: KeyboardEvent) => {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -234,7 +239,7 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
             </div>
             {tab === "stats" && <StatsTab transcript={transcript} duration_ms={meeting.duration_ms} />}
             {tab === "minutes" &&
-              (minutes ? <MinutesTab minutes={minutes} transcript={transcript} editing={editing} onSearch={openTranscript} /> : <NoMinutes running={running} onRun={() => void run("minutes")} />)}
+              (minutes ? <MinutesTab minutes={minutes} transcript={transcript} editing={editing} onSearch={openTranscript} onRead={readAt} onRun={() => void run("minutes")} /> : <NoMinutes running={running} onRun={() => void run("minutes")} />)}
             {tab === "map" && (minutes ? <MindMapTab detail={detail} /> : <NoMinutes running={running} onRun={() => void run("minutes")} />)}
           </div>
         </>

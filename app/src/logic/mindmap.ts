@@ -1,6 +1,6 @@
 /** Places the mind map: the title in the middle, chapters on both sides, their contents outside. */
 import type { ActionItem, MeetingDetail, Minutes, Transcript, UtteranceId } from "../api/types";
-import { nameOf } from "./format";
+import { clock, nameOf } from "./format";
 
 export type MapKind = "root" | "chapter" | "point" | "decision" | "action";
 
@@ -82,8 +82,10 @@ function branches(m: Minutes, t: Transcript | null, showPoints: boolean): Branch
     const items = loose.filter((b) => inside(b, c) && m.chapters.find((x) => inside(b, x)) === c);
     return { id: c.id, kind: "chapter", text: c.title, start_ms: c.start_ms, children: [...(showPoints ? c.points.map(leaf("point")) : []), ...items] };
   });
+  const gaps = m.gaps.map((g): Branch => ({ id: `gap-${g.start_ms}`, kind: "chapter", text: `${clock(g.start_ms)} 到 ${clock(g.end_ms)} 沒有整理成功`, start_ms: g.start_ms, children: [] }));
+  const inOrder = [...chapters, ...gaps].sort((a, b) => (a.start_ms ?? 0) - (b.start_ms ?? 0));
   const rest = loose.filter((b) => !m.chapters.some((c) => inside(b, c)));
-  return rest.length > 0 ? [...chapters, { id: "rest", kind: "chapter", text: "其他", start_ms: null, children: rest }] : chapters;
+  return rest.length > 0 ? [...inOrder, { id: "rest", kind: "chapter", text: "其他", start_ms: null, children: rest }] : inOrder;
 }
 
 const size = (b: Branch) => {

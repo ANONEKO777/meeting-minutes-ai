@@ -663,6 +663,8 @@ mark {
 }
 .minutes-main h2,
 .minutes-main .summary,
+.minutes-main .hint,
+.minutes-main .deleted summary,
 .minutes-main .add {
   margin-left: calc(var(--margin) + 15px);
 }
@@ -758,6 +760,35 @@ mark {
 }
 .action-cancelled .item-body > .editable {
   text-decoration: line-through;
+}
+.draft-line {
+  margin-bottom: 18px;
+}
+.link {
+  margin-left: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pen);
+}
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.deleted {
+  max-width: 880px;
+}
+.deleted summary {
+  width: fit-content;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.deleted .item {
+  color: var(--ink-2);
+}
+.deleted .btn {
+  min-height: 28px;
+  font-size: 13px;
 }
 .chapter {
   margin: 10px 0 14px;

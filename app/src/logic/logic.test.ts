@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readCaption, readDetail, readItemId, readMinutes, readSpeakerId, readUtteranceId } from "../api/types";
 import { putCaption } from "./captions";
-import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, splitLine } from "./edits";
+import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, restoreItem, splitLine } from "./edits";
 import { clock, fileName, nameOf, span, titleFromPath, when } from "./format";
 import { type JobState, onJobEvent } from "./job";
 import { findLines, lineAt, nextOf, pieces } from "./lines";
@@ -34,8 +34,10 @@ const detail = readDetail(
       ],
       decisions: [note("d1", "預算延後決定", ["u3"]), note("d2", "手寫的決議", [])],
       action_items: [{ ...note("a1", "寫文件", ["u2"]), owner: "b", owner_text: null, due: null, status: "open" }],
-      open_questions: [],
+      open_questions: [note("q1", "什麼時候交", ["u4"])],
       terms: [],
+      removed: { points: [], decisions: [], action_items: [], open_questions: [] },
+      gaps: [{ start_ms: 36000, end_ms: 50000 }],
     },
     active_job: null,
   },
@@ -154,12 +156,29 @@ describe("edits", () => {
     expect(cited.chapters[0]?.points[0]).toMatchObject({ evidence: ["u1", "half"], origin: "model" });
     expect([cited.decisions, cited.action_items]).toEqual([minutes.decisions, minutes.action_items]);
   });
-  it.each(["p1", "d1", "a1"])("edits and removes %s wherever it is", (id) => {
+  it.each(["p1", "d1", "a1", "q1"])("edits %s wherever it is, and puts it back after a delete", (id) => {
     const item = readItemId(id, "id");
     const edited = editItem(minutes, item, { text: "改過" });
-    const all = [...edited.decisions, ...edited.action_items, ...edited.chapters.flatMap((c) => c.points)];
+    const all = [...edited.decisions, ...edited.action_items, ...edited.open_questions, ...edited.chapters.flatMap((c) => c.points)];
     expect(all.filter((n) => n.origin === "user").map((n) => [n.id, n.text])).toEqual([[id, "改過"]]);
-    expect(JSON.stringify(removeItem(minutes, item))).not.toContain(`"${id}"`);
+    const { removed, ...rest } = removeItem(minutes, item);
+    expect(JSON.stringify(rest)).not.toContain(`"${id}"`);
+    expect(Object.values(removed).flat().map((n) => n.id)).toEqual([id]);
+    expect(restoreItem({ ...rest, removed }, item, transcript)).toEqual(minutes);
+  });
+  it("puts a point back in the chapter of its time after the chapters were written again", () => {
+    const point = readItemId("p1", "id");
+    const later = { ...minutes.chapters[1]!, points: [{ ...minutes.decisions[0]!, id: readItemId("p9", "id") }] };
+    const gone = { ...removeItem(minutes, point), chapters: [{ ...minutes.chapters[0]!, points: [] }, later] };
+    expect(restoreItem(gone, point, transcript).chapters.map((c) => c.points.map((p) => p.id))).toEqual([["p1"], ["p9"]]);
+    const none = { ...gone, chapters: [] };
+    expect(restoreItem(none, point, transcript)).toBe(none);
+  });
+  it("keeps what was deleted pointing at the right line and owner", () => {
+    const gone = removeItem(minutes, readItemId("a1", "id"));
+    const [u1, u2] = [readUtteranceId("u1", "id"), readUtteranceId("u2", "id")];
+    expect(mergeOwner(gone, b, a).removed.action_items[0]?.owner).toBe(a);
+    expect(citeKeptLine(gone, u2, u1).removed.action_items[0]?.evidence).toEqual(["u1"]);
   });
   it("adds items that the backend's shape accepts", () => {
     const item = { id: readItemId("n1", "id"), text: "新的", evidence: [] };
@@ -195,6 +214,9 @@ describe("mind map", () => {
     expect(at("rest").full).toBe("其他");
     expect(at("d2").start_ms).toBeNull();
     expect(at("d1").start_ms).toBe(22000);
+  });
+  it("shows a part that could not be read, in its place", () => {
+    expect(at("gap-36000")).toMatchObject({ full: "0:36 到 0:50 沒有整理成功", start_ms: 36000 });
   });
   it("keeps every node inside the picture and apart from the others, even when it is large", () => {
     const big = {
