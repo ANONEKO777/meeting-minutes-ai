@@ -1,5 +1,4 @@
 fn main() {
-    let unused = 1;
     println!("{}", capture::answer());
     tauri::Builder::default()
         .run(tauri::generate_context!())

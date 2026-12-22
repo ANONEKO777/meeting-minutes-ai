@@ -1,5 +1,5 @@
 pub fn answer() -> i32 {
-    return 43;
+    42
 }
 
 #[test]

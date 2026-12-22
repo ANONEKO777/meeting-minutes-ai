@@ -100,6 +100,15 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
+      # A runner cannot reach a private registry, and npm ci then hangs. The address stays out of
+      # the log, which anyone can read.
+      - name: Every package comes from the public registry
+        run: |
+          others=$(grep '"resolved":' package-lock.json | grep -vc '"resolved": "https://registry.npmjs.org/' || true)
+          if [ "$others" -ne 0 ]; then
+            echo "::error file=app/package-lock.json::$others packages do not come from https://registry.npmjs.org/. Make this file again with that registry."
+            exit 1
+          fi
       - id: install
         run: npm ci
       - run: npx tsc --noEmit
@@ -171,7 +180,7 @@ jobs:
           rustup default "$RUST"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: app/src-tauri/crates/capture
+          workspaces: app/src-tauri/crates/capture -> ../../target
       - run: cargo test --locked
       - if: ${{ !cancelled() }}
         run: cargo clippy --locked --all-targets -- -D warnings
