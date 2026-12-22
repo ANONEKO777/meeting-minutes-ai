@@ -111,6 +111,43 @@ def test_merging_moves_the_owner_of_an_action_item(tmp_path: Path) -> None:
         assert [s["id"] for s in found["transcript"]["speakers"]] == ["s1"]
 
 
+def test_a_deleted_item_follows_merges_cuts_and_joins(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        first, second = (line["id"] for line in utterances(api, meeting))
+        minutes = api.detail(meeting)["minutes"]
+        task = {"id": "a1", "text": "寫文件", "owner": "s2", "owner_text": None, "due": None}
+        task |= {"status": "open", "evidence": [first], "origin": "model"}
+        minutes["removed"]["action_items"] = [task]
+        at = f"/meetings/{meeting}"
+        api.call("PUT", f"{at}/minutes", minutes)
+
+        def removed() -> dict[str, Any]:
+            return api.detail(meeting)["minutes"]["removed"]["action_items"][0]
+
+        assert removed() == task
+        api.call("POST", f"{at}/utterances/{first}/split", {"at": 4, "new_id": "half"})
+        assert removed()["evidence"] == [first, "half"]
+        api.call("POST", f"{at}/utterances/half/join", {"next_id": second})
+        api.call("POST", f"{at}/utterances/{first}/join", {"next_id": "half"})
+        assert removed()["evidence"] == [first]
+        api.call("POST", f"{at}/speakers/merge", {"from": "s2", "into": "s1"})
+        assert removed()["owner"] == "s1"
+
+
+def test_an_item_put_back_as_it_was_is_still_the_models(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        at = f"/meetings/{meeting}/minutes"
+        before = api.detail(meeting)["minutes"]
+        gone = before | {"decisions": []}
+        gone["removed"] = before["removed"] | {"decisions": before["decisions"]}
+        assert api.call("PUT", at, gone)["removed"]["decisions"] == before["decisions"]
+        assert api.call("PUT", at, before) == before | {"summary_origin": "model"}
+
+
 def test_changing_who_said_it(tmp_path: Path) -> None:
     with running(tmp_path / "data", FakeEngines()) as api:
         meeting = api.imported(tmp_path)

@@ -15,12 +15,14 @@ from backend.core.model import (
     Minutes,
     Note,
     Origin,
+    Removed,
+    Span,
     SpeakerId,
     Transcript,
     UtteranceId,
 )
 from backend.core.ports import Cancelled
-from backend.minutes.writer import GAP_TITLE, Limits, write_minutes
+from backend.minutes.writer import Limits, write_minutes
 from tests.minutes.fakes import FakeModel, decision, matters, meeting, notes, task
 
 ONE_BLOCK = Limits(block_tokens=2000, overlap_tokens=100)
@@ -172,21 +174,34 @@ def test_a_bad_reply_is_asked_again() -> None:
     assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
 
 
-def test_a_block_that_keeps_failing_is_shown_and_the_others_stay() -> None:
-    transcript = meeting(
-        ("s1", "第一件事，招牌換成藍色的那一款，大家都同意了。"),
-        ("s2", "第二件事，倉庫的鑰匙放在櫃台的抽屜裡面。"),
-    )
+TWO_BLOCKS = meeting(
+    ("s1", "第一件事，招牌換成藍色的那一款，大家都同意了。"),
+    ("s2", "第二件事，倉庫的鑰匙放在櫃台的抽屜裡面。"),
+)
+
+
+def test_a_block_that_keeps_failing_is_a_gap_and_the_others_stay() -> None:
     good = matters([decision("招牌換成藍色", 1)])
     topic = notes(("招牌", [("招牌換成藍色", [1])]))
     model = FakeModel([good, "壞"], [topic, "壞"])
-    minutes = write(transcript, model, limits=LINE_BLOCKS)
+    minutes = write(TWO_BLOCKS, model, limits=LINE_BLOCKS)
     assert [d.text for d in minutes.decisions] == ["招牌換成藍色"]
-    assert [(c.title, c.start_ms, c.end_ms) for c in minutes.chapters] == [
-        ("招牌", 0, 10_000),
-        (GAP_TITLE, 10_000, 20_000),
-    ]
-    assert "00:10 到 00:20" in minutes.summary
+    assert [(c.title, c.start_ms, c.end_ms) for c in minutes.chapters] == [("招牌", 0, 10_000)]
+    assert minutes.gaps == (Span(10_000, 20_000),)
+    assert minutes.summary == "摘要。"
+
+
+def test_a_gap_is_gone_once_the_block_is_read() -> None:
+    keep = kept(gaps=(Span(10_000, 20_000),))
+    assert write(TWO_BLOCKS, FakeModel(), keep, LINE_BLOCKS).gaps == ()
+
+
+def test_a_point_by_hand_stays_when_no_chapter_could_be_read() -> None:
+    point = Note(ItemId("i2"), "Kevin 是行銷部的", (UtteranceId("u4"),), Origin.USER)
+    old = Chapter(ItemId("i1"), "公告", 30_000, 40_000, (point,))
+    good = matters([decision("伺服器用新竹那台", 3)])
+    minutes = write(PLAN, FakeModel([good], ["壞"]), kept(chapters=(old,)))
+    assert [(c.title, c.points) for c in minutes.chapters] == [("公告", (point,))]
 
 
 def test_no_usable_reply_at_all_is_a_failure() -> None:
@@ -307,6 +322,109 @@ def test_a_correction_by_hand_is_not_undone(line: int, texts: list[str]) -> None
         relation=lambda earlier, later: "後者改掉前者",
     )
     assert [d.text for d in write(PLAN, model, kept(decisions=(by_hand,))).decisions] == texts
+
+
+def note(text: str, *lines: str, item_id: str = "i1") -> Note:
+    return Note(ItemId(item_id), text, tuple(UtteranceId(line) for line in lines), Origin.MODEL)
+
+
+def ask_nobody(earlier: str, later: str) -> str:
+    raise AssertionError(f"no need to compare {earlier} and {later}")
+
+
+def test_what_the_person_deleted_stays_away_and_stays_on_record() -> None:
+    model = FakeModel(
+        [
+            matters(
+                [decision("伺服器用新竹那台", 3)],
+                [task("寫 API 文件", 2, owner="志豪"), task("改公告", 4, owner="Kevin")],
+            )
+        ],
+        [notes(("文件", [("API 文件給測試組", [1])]), questions=[("公告誰來改", [4])])],
+        relation=ask_nobody,
+    )
+    first = write(PLAN, model)
+    assert len(first.action_items) == 2
+    gone = Removed(
+        first.chapters[0].points,
+        first.decisions,
+        first.action_items[:1],
+        first.open_questions,
+    )
+    again = write(PLAN, model, replace(first, removed=gone))
+    assert (again.decisions, again.open_questions, again.chapters[0].points) == ((), (), ())
+    assert [item.text for item in again.action_items] == ["改公告"]
+    assert again.removed == gone
+    assert again.action_items[0].id not in {gone.decisions[0].id, gone.points[0].id}
+    assert "伺服器用新竹那台" not in model.summary_records[-1]
+
+
+@pytest.mark.parametrize(
+    ("deleted", "relation", "shown"),
+    [
+        (note("新竹的那台當伺服器", "u3"), "同一件事", False),
+        (note("新竹的那台當伺服器", "u3"), "不同的事", True),
+        (note("伺服器用台南那台", "u3"), "後者改掉前者", True),
+        (note("伺服器用新竹那 3 台", "u3"), "同一件事", True),
+        (note("伺服器用新竹那台", "u1"), "同一件事", True),
+        (note("伺服器用新竹那台。"), "不同的事", False),
+        (note("新竹的那台當伺服器"), "同一件事", True),
+    ],
+    ids=[
+        "the same in other words",
+        "something else about the same line",
+        "the right place after a wrong one",
+        "another number",
+        "the same words elsewhere in the meeting",
+        "the same words, and its line is gone",
+        "other words, and its line is gone",
+    ],
+)
+def test_only_the_same_matter_counts_as_deleted(deleted: Note, relation: str, shown: bool) -> None:
+    model = FakeModel(
+        [matters([decision("伺服器用新竹那台", 3)])], relation=lambda earlier, later: relation
+    )
+    minutes = write(PLAN, model, kept(removed=Removed(decisions=(deleted,))))
+    assert [d.text for d in minutes.decisions] == (["伺服器用新竹那台"] if shown else [])
+
+
+@pytest.mark.parametrize(
+    ("owner", "due", "shown"),
+    [("s2", "下週三", False), ("s1", "下週三", True), ("s2", "明天", True)],
+    ids=["the same", "another owner", "another date"],
+)
+def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
+    owner: str, due: str, shown: bool
+) -> None:
+    deleted = replace(
+        BY_HAND,
+        text="寫 API 文件",
+        owner=SpeakerId(owner),
+        due=due,
+        status=ActionStatus.OPEN,
+        origin=Origin.MODEL,
+    )
+    model = FakeModel(
+        [matters(tasks=[task("寫 API 文件", 1, 2, owner="志豪", due="下週三")])],
+        relation=lambda earlier, later: "同一件事",
+    )
+    minutes = write(PLAN, model, kept(removed=Removed(action_items=(deleted,))))
+    assert bool(minutes.action_items) == shown
+
+
+def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
+    def model() -> FakeModel:
+        return FakeModel(
+            [
+                matters([decision("活動六月一號開始", 1)]),
+                matters([decision("活動改成六月三號開始", 1)]),
+            ],
+            relation=lambda earlier, later: "後者改掉前者",
+        )
+
+    first = write(REVERSED, model(), limits=LINE_BLOCKS)
+    keep = replace(first, decisions=(), removed=Removed(decisions=first.decisions))
+    assert write(REVERSED, model(), keep, LINE_BLOCKS).decisions == ()
 
 
 def test_items_the_model_wrote_last_time_are_not_kept() -> None:

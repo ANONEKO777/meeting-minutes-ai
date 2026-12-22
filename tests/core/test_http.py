@@ -50,9 +50,23 @@ def test_a_shape_with_a_missing_or_wrong_field_is_refused(shape: Any, name: str)
     codec.parse(shape, json.dumps(good).encode())
     for field in good:
         without = {k: v for k, v in good.items() if k != field}
-        for bad in (without, good | {field: {"no": 1}}):
+        bad = [good | {field: 1 if field == "removed" else {"no": 1}}]
+        if field not in ("removed", "gaps"):
+            bad.append(without)
+        for each in bad:
             with pytest.raises(ValueError):
-                codec.parse(shape, json.dumps(bad).encode())
+                codec.parse(shape, json.dumps(each).encode())
+
+
+def test_minutes_from_before_deletions_and_gaps_were_kept_still_open(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = put_sample(api, tmp_path)
+        old = {k: v for k, v in SAMPLE["minutes"].items() if k not in ("removed", "gaps")}
+        file = api.root / "meetings" / meeting / "minutes.json"
+        file.write_text(json.dumps({"schema_version": 1} | old), "utf-8")
+        lists = ("points", "decisions", "action_items", "open_questions")
+        nothing: dict[str, list[Any]] = {name: [] for name in lists}
+        assert api.detail(meeting)["minutes"] == {**old, "removed": nothing, "gaps": []}
 
 
 def test_every_request_needs_the_token(tmp_path: Path) -> None:
@@ -201,6 +215,7 @@ def test_the_mind_map_has_a_branch_for_each_part(tmp_path: Path) -> None:
             "### API 文件",
             "## 決議",
             "## 待辦事項",
+            "## 沒有整理成功的部分",
         ]
         assert "- 撰寫 API 文件（負責人：說話者 2，期限：下週三，未完成）" in text
 
@@ -224,6 +239,21 @@ def test_the_minutes_as_markdown_and_word_hold_the_same_things(tmp_path: Path) -
             assert part in plain
             assert part in word
         assert "[00:00:06] 說話者 2：好，那文件我來寫。" in word
+        shown = plain.replace("\\", "")
+        for text in (word, shown):
+            assert "由電腦上的模型根據逐字稿整理，可能有錯" in text
+            assert "00:00:13 到 00:00:21。這份紀錄可能漏掉" in text
+            assert "API 文件下週三交給測試組 [00:00:00]" in text
+            assert "下週三，未完成） [00:00:00] [00:00:06]" in text
+            assert "伺服器預算已經確定" not in text
+
+
+def test_minutes_with_nothing_missing_do_not_speak_of_gaps(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = put_sample(api, tmp_path)
+        api.call("PUT", f"/meetings/{meeting}/minutes", SAMPLE["minutes"] | {"gaps": []})
+        for format in ("md", "mindmap.md"):
+            assert "沒有整理成功" not in export(api, meeting, format).content.decode()
 
 
 def test_nothing_to_export_yet(tmp_path: Path) -> None:

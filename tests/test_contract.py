@@ -27,6 +27,9 @@ def test_the_sample_has_the_fields_of_the_model() -> None:
         *[(row, model.Note) for row in minutes["decisions"] + minutes["open_questions"]],
         *[(row, model.ActionItem) for row in minutes["action_items"]],
         *[(row, model.Term) for row in minutes["terms"]],
+        (minutes["removed"], model.Removed),
+        *[(row, model.Note) for row in minutes["removed"]["decisions"]],
+        *[(row, model.Span) for row in minutes["gaps"]],
     ]
     for row, shape in pairs:
         assert set(row) == names(shape), shape.__name__

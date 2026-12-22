@@ -16,10 +16,10 @@ export const mergeSpeakers = (t: Transcript, from: SpeakerId, into: SpeakerId): 
       };
 
 /** What a merge does to the action items of the speaker that goes away. */
-export const mergeOwner = (m: Minutes, from: SpeakerId, into: SpeakerId): Minutes => ({
-  ...m,
-  action_items: m.action_items.map((a) => (a.owner === from ? { ...a, owner: into } : a)),
-});
+export function mergeOwner(m: Minutes, from: SpeakerId, into: SpeakerId): Minutes {
+  const move = (items: readonly ActionItem[]) => items.map((a) => (a.owner === from ? { ...a, owner: into } : a));
+  return { ...m, action_items: move(m.action_items), removed: { ...m.removed, action_items: move(m.removed.action_items) } };
+}
 
 export const editLine = (t: Transcript, id: UtteranceId, change: Partial<Pick<Utterance, "text" | "speaker_id">>): Transcript => ({
   ...t,
@@ -90,6 +90,7 @@ const withEvidence = (m: Minutes, change: (evidence: readonly UtteranceId[]) => 
     open_questions: cite(m.open_questions),
     action_items: cite(m.action_items),
     chapters: m.chapters.map((c) => ({ ...c, points: cite(c.points) })),
+    removed: { points: cite(m.removed.points), decisions: cite(m.removed.decisions), action_items: cite(m.removed.action_items), open_questions: cite(m.removed.open_questions) },
   };
 };
 
@@ -122,14 +123,52 @@ export const editAction = (m: Minutes, id: ItemId, change: Partial<Pick<ActionIt
   action_items: m.action_items.map((a) => (a.id === id ? { ...a, ...change, origin: "user" } : a)),
 });
 
+/** Moves an item to what was deleted, where the next run finds it and leaves it out. */
 export function removeItem(m: Minutes, id: ItemId): Minutes {
   const keep = (n: Note) => n.id !== id;
+  const gone = (n: Note) => n.id === id;
   return {
     ...m,
     decisions: m.decisions.filter(keep),
     open_questions: m.open_questions.filter(keep),
     action_items: m.action_items.filter(keep),
     chapters: m.chapters.map((c) => ({ ...c, points: c.points.filter(keep) })),
+    removed: {
+      points: [...m.removed.points, ...m.chapters.flatMap((c) => c.points.filter(gone))],
+      decisions: [...m.removed.decisions, ...m.decisions.filter(gone)],
+      action_items: [...m.removed.action_items, ...m.action_items.filter(gone)],
+      open_questions: [...m.removed.open_questions, ...m.open_questions.filter(gone)],
+    },
+  };
+}
+
+/** Puts a deleted item back, before the first one that was said later. A point needs a chapter to go to. */
+export function restoreItem(m: Minutes, id: ItemId, t: Transcript): Minutes {
+  const starts = new Map(t.utterances.map((u) => [u.id, u.start_ms]));
+  const said = (n: Note) => Math.min(...n.evidence.map((e) => starts.get(e) ?? Infinity));
+  const keep = (n: Note) => n.id !== id;
+  const back = <T extends Note>(notes: readonly T[], removed: readonly T[]): readonly T[] => {
+    const item = removed.find((n) => n.id === id);
+    if (!item) return notes;
+    const later = notes.findIndex((n) => said(n) > said(item));
+    return notes.toSpliced(later < 0 ? notes.length : later, 0, item);
+  };
+  const { removed } = m;
+  const point = removed.points.find((n) => n.id === id);
+  if (point && m.chapters.length === 0) return m;
+  const chapter = point && Math.max(0, m.chapters.findLastIndex((c) => c.start_ms <= said(point)));
+  return {
+    ...m,
+    decisions: back(m.decisions, removed.decisions),
+    open_questions: back(m.open_questions, removed.open_questions),
+    action_items: back(m.action_items, removed.action_items),
+    chapters: m.chapters.map((c, i) => (i === chapter ? { ...c, points: back(c.points, removed.points) } : c)),
+    removed: {
+      points: removed.points.filter(keep),
+      decisions: removed.decisions.filter(keep),
+      action_items: removed.action_items.filter(keep),
+      open_questions: removed.open_questions.filter(keep),
+    },
   };
 }
 
@@ -146,13 +185,3 @@ export function addItem(m: Minutes, place: Place, item: NewItem): Minutes {
 }
 
 export const editSummary = (m: Minutes, summary: string): Minutes => ({ ...m, summary, summary_origin: "user" });
-
-export const EMPTY_MINUTES: Minutes = {
-  summary: "",
-  summary_origin: "model",
-  chapters: [],
-  decisions: [],
-  action_items: [],
-  open_questions: [],
-  terms: [],
-};

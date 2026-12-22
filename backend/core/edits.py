@@ -15,6 +15,7 @@ from backend.core.model import (
     Minutes,
     Note,
     Origin,
+    Removed,
     SpeakerId,
     Term,
     Transcript,
@@ -69,12 +70,15 @@ def merge_speakers(transcript: Transcript, away: str, into: str) -> Transcript:
 
 
 def merge_owners(minutes: Minutes, away: str, into: str) -> Minutes:
+    def moved(items: tuple[ActionItem, ...]) -> tuple[ActionItem, ...]:
+        return tuple(
+            replace(item, owner=SpeakerId(into)) if item.owner == away else item for item in items
+        )
+
     return replace(
         minutes,
-        action_items=tuple(
-            replace(item, owner=SpeakerId(into)) if item.owner == away else item
-            for item in minutes.action_items
-        ),
+        action_items=moved(minutes.action_items),
+        removed=replace(minutes.removed, action_items=moved(minutes.removed.action_items)),
     )
 
 
@@ -185,8 +189,15 @@ def _with_evidence(
     def cited(items: tuple[Item, ...]) -> tuple[Item, ...]:
         return tuple(replace(item, evidence=change(item.evidence)) for item in items)
 
+    removed = minutes.removed
     return replace(
         minutes,
+        removed=Removed(
+            cited(removed.points),
+            cited(removed.decisions),
+            cited(removed.action_items),
+            cited(removed.open_questions),
+        ),
         chapters=tuple(replace(c, points=cited(c.points)) for c in minutes.chapters),
         decisions=cited(minutes.decisions),
         action_items=cited(minutes.action_items),
@@ -225,11 +236,15 @@ def _marked(new: tuple[Item, ...], old: Mapping[ItemId, Note | ActionItem]) -> t
 
 def saved_by_person(new: Minutes, old: Minutes | None) -> Minutes:
     """`new` with everything that differs from `old` marked as the person's, whatever the client
-    said, because `origin` is what protects it from the next run."""
+    said, because `origin` is what protects it from the next run. A deleted item that is put back
+    as it was is no change of the person."""
     before: dict[ItemId, Note | ActionItem] = {}
     if old is not None:
+        gone = old.removed
         notes = [*old.decisions, *old.open_questions, *(p for c in old.chapters for p in c.points)]
-        before = {item.id: item for item in (*notes, *old.action_items)}
+        notes += [*gone.decisions, *gone.open_questions, *gone.points]
+        items = (*notes, *old.action_items, *gone.action_items)
+        before = {item.id: item for item in items}
     same_summary = old is not None and new.summary == old.summary
     return replace(
         new,
@@ -243,17 +258,17 @@ def saved_by_person(new: Minutes, old: Minutes | None) -> Minutes:
 
 def grounded(minutes: Minutes, transcript: Transcript) -> Minutes:
     """`minutes` pointing only at what the transcript has. An item of the model with nothing left
-    to point at is dropped, one of a person stays."""
+    to point at is dropped, one of a person stays, and so does the record of what was deleted."""
     said = {u.id for u in transcript.utterances}
     people = {s.id for s in transcript.speakers}
 
     def evidenced(items: tuple[Item, ...]) -> tuple[Item, ...]:
-        cut = [replace(i, evidence=tuple(e for e in i.evidence if e in said)) for i in items]
-        return tuple(i for i in cut if i.evidence or i.origin is Origin.USER)
+        return tuple(i for i in items if i.evidence or i.origin is Origin.USER)
 
     def term(item: Term) -> bool:
         return item.first in said
 
+    minutes = _with_evidence(minutes, lambda lines: tuple(e for e in lines if e in said))
     return replace(
         minutes,
         chapters=tuple(replace(c, points=evidenced(c.points)) for c in minutes.chapters),

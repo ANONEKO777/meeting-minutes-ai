@@ -184,7 +184,19 @@ class Term:
 
 
 @dataclass(frozen=True, slots=True)
+class Removed:
+    """What a person deleted, as it stood, so that the next run leaves it out."""
+
+    points: tuple[Note, ...] = ()
+    decisions: tuple[Note, ...] = ()
+    action_items: tuple[ActionItem, ...] = ()
+    open_questions: tuple[Note, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Minutes:
+    """The fields with a default came later, and a file from before has none of them."""
+
     summary: str
     summary_origin: Origin
     chapters: tuple[Chapter, ...]
@@ -192,6 +204,9 @@ class Minutes:
     action_items: tuple[ActionItem, ...]
     open_questions: tuple[Note, ...]
     terms: tuple[Term, ...]
+    removed: Removed = Removed()
+    gaps: tuple[Span, ...] = ()
+    """The stretches the model could not read, at least in part, so something may be missing."""
 
 
 @dataclass(frozen=True, slots=True)

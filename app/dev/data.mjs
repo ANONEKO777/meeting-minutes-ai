@@ -92,6 +92,8 @@ export function minutesOf(transcript, duration_ms, chapters = 6) {
       { text: "Kubernetes", kind: "product", count: 4, first: at(0.3) },
       { text: "值班表", kind: "term", count: 3, first: at(0.4) },
     ],
+    removed: { points: [], decisions: [], action_items: [], open_questions: [] },
+    gaps: [],
   };
 }
 
