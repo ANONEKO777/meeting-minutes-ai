@@ -1,5 +1,5 @@
 {
-  "windows_minimum": "10.0",
+  "windows_minimum": "5.1",
   "macos_minimum": "14.0",
   "glibc_maximum": "2.35",
   "ffmpeg": {
