@@ -1,7 +1,7 @@
 """How fast each speech program answers one short piece while its model stays loaded.
 
     python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.live.bench_engines \
-        <models-cache> <clips folder> [cpu]
+        <models-cache> <clips folder> [cpu] [the first letters of one program]
 
 The programs take turns, one loaded at a time: A, B, A, B, A, B. Every piece is sent several times
 in each turn. An answer counts only when it is right to within a share of wrong characters, which
@@ -48,6 +48,10 @@ def private_mb(pid: int) -> int:
     return int(done.stdout.split()[0]) // 2**20
 
 
+def whisper_in_crispasr(command: list[str]) -> list[str]:
+    return ["whisper" if part == "qwen3" else part for part in command]
+
+
 def plain(text: str) -> str:
     return re.sub(r"[\W_]", "", OpenCC("t2s").convert(text)).lower()
 
@@ -67,18 +71,17 @@ def main() -> None:
     crispasr = next((cache / "runtimes/crispasr-v0.8.49-win-cuda").rglob("crispasr.exe"))
     whisper_command = [str(whisper_server), "-m", str(whisper), "-l", "zh", "-nt"]
     whisper_command += ["--inference-path", TRANSCRIBE_PATH]
-    gpu_on = sys.argv[3:] != ["cpu"]
+    gpu_on = "cpu" not in sys.argv[3:]
     if not gpu_on:
         whisper_command.append("-ng")
-    inside = [
-        "whisper" if part == "qwen3" else part
-        for part in crispasr_command(crispasr, whisper, gpu=gpu_on)
-    ]
+    inside = whisper_in_crispasr(crispasr_command(crispasr, whisper, gpu=gpu_on))
     engines = {
         "whisper turbo": (whisper_command, whisper),
         "whisper, crisp": (inside, whisper),
         "qwen3 1.7b": (crispasr_command(crispasr, qwen, gpu=gpu_on), qwen),
     }
+    only = next((option for option in sys.argv[3:] if option != "cpu"), "")
+    engines = {name: engine for name, engine in engines.items() if name.startswith(only)}
     took: dict[tuple[str, str], list[float]] = {}
     texts: dict[tuple[str, str], str] = {}
     for turn in range(TURNS if gpu_on else 1):

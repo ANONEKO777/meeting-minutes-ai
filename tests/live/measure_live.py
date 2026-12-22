@@ -1,7 +1,8 @@
 """How long after the end of a sentence its final caption arrives, on the real path.
 
     python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.live.measure_live \
-        <models-cache> <clips folder> <empty work folder> [<near-field folder> <session>]
+        <models-cache> <clips folder> <empty work folder> <qwen3 or whisper> \
+        [<near-field folder> <session>]
 
 With the last two it plays two minutes of a real AliMeeting session instead of the clips: the
 headset of one speaker is `mic`, the others mixed are `system`. What was said then is in the work
@@ -35,6 +36,10 @@ from backend.live.audio import SAMPLE_RATE, SAMPLES_PER_MS, Samples
 from backend.live.segmenter import Rules
 from tests.live.bench_engines import gpu_used_mb, read_wav, wrong_share
 
+MODELS = {
+    "qwen3": "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf",
+    "whisper": "models/whisper-large-v3-turbo/ggml-large-v3-turbo.bin",
+}
 STEP_MS = 100
 ROUNDS = 2
 GAP_MS = 900
@@ -175,11 +180,11 @@ def main() -> None:
     arguments = [
         str(work),
         str(crispasr),
-        str(cache / "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf"),
+        str(cache / MODELS[sys.argv[4]]),
         str(cache / "models/silero-vad-onnx-v6.2.3/silero_vad.onnx"),
     ]
-    if len(sys.argv) > 4:
-        mic, mic_said, system, system_said = real_meeting(Path(sys.argv[4]), sys.argv[5])
+    if len(sys.argv) > 5:
+        mic, mic_said, system, system_said = real_meeting(Path(sys.argv[5]), sys.argv[6])
     else:
         mic, mic_said = timeline("mic", names * ROUNDS, clips, lines)
         system, system_said = timeline("system", names[::-1] * ROUNDS, clips, lines)
@@ -258,10 +263,19 @@ def report(said: list[Said], reader: Reader, began: float, seconds: float) -> No
         text = "".join(h.caption["text"] for h in ends)
         wrong.append(wrong_share(text, one.text))
         print(f"  {one.track:6} {one.name:4} {delays[-1]:.2f} s wrong {wrong[-1]:.0%} {text}")
-    heard_ends = [h.at - began - (h.caption["end_ms"] - Rules().pad_ms) / 1000 for h in finals]
+    starts = {(h.caption["track"], h.caption["start_ms"]) for h in finals}
+    paused: list[float] = []
+    cut: list[float] = []
+    for h in finals:
+        if (h.caption["track"], h.caption["end_ms"]) in starts:
+            cut.append(h.at - began - h.caption["end_ms"] / 1000)
+        else:
+            paused.append(h.at - began - (h.caption["end_ms"] - Rules().pad_ms) / 1000)
     print(f"end of sentence to its final caption: {summary(delays)}, of {len(said)} sentences")
     print(f"end of sentence to a caption that has all of it: {summary(whole)}")
-    print(f"end of a stretch of speech to its final caption: {summary(heard_ends)}")
+    print(f"speech that ends in a pause, to its final caption: {summary(paused)}")
+    if cut:
+        print(f"speech cut because it is too long, to its final caption: {summary(cut)}")
     for track in ("mic", "system"):
         heard = "".join(
             h.caption["text"]
