@@ -1,7 +1,8 @@
 """How long after the end of a sentence its final caption arrives, on the real path.
 
     python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.live.measure_live \
-        <models-cache> <clips folder> <empty work folder> [<near-field folder> <session>]
+        <models-cache> <clips folder> <empty work folder> <qwen3 or whisper> \
+        [<near-field folder> <session>]
 
 With the last two it plays two minutes of a real AliMeeting session instead of the clips: the
 headset of one speaker is `mic`, the others mixed are `system`. What was said then is in the work
@@ -35,6 +36,10 @@ from backend.live.audio import SAMPLE_RATE, SAMPLES_PER_MS, Samples
 from backend.live.segmenter import Rules
 from tests.live.bench_engines import gpu_used_mb, read_wav, wrong_share
 
+MODELS = {
+    "qwen3": "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf",
+    "whisper": "models/whisper-large-v3-turbo/ggml-large-v3-turbo.bin",
+}
 STEP_MS = 100
 ROUNDS = 2
 GAP_MS = 900
@@ -175,11 +180,11 @@ def main() -> None:
     arguments = [
         str(work),
         str(crispasr),
-        str(cache / "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf"),
+        str(cache / MODELS[sys.argv[4]]),
         str(cache / "models/silero-vad-onnx-v6.2.3/silero_vad.onnx"),
     ]
-    if len(sys.argv) > 4:
-        mic, mic_said, system, system_said = real_meeting(Path(sys.argv[4]), sys.argv[5])
+    if len(sys.argv) > 5:
+        mic, mic_said, system, system_said = real_meeting(Path(sys.argv[5]), sys.argv[6])
     else:
         mic, mic_said = timeline("mic", names * ROUNDS, clips, lines)
         system, system_said = timeline("system", names[::-1] * ROUNDS, clips, lines)
