@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri merges this into the bundle's Info.plist. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>zh-Hant</string>
+  </array>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>用來錄下你在會議中說的話。錄音只存在這台電腦。</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>用來錄下線上會議中其他人的聲音。錄音只存在這台電腦。</string>
+</dict>
+</plist>
