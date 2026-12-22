@@ -100,3 +100,12 @@ def test_the_size_of_the_pieces_does_not_matter() -> None:
     whole = cleaned(mic, system, step=len(mic))
     assert np.array_equal(cleaned(mic, system, step=777), whole)
     assert len(cleaned(mic[:100], system[:100])) == 100
+
+
+def test_a_loudspeaker_that_is_switched_on_later_is_learnt() -> None:
+    others = talk(120, who=1)
+    echo = heard(others, delay_ms=60, gain=0.5)
+    echo[: 60 * RATE] = 0
+    mic = pcm(echo)
+    clean = cleaned(mic, pcm(others))
+    assert loudness(clean, 90, 120) < 0.05 * loudness(mic, 90, 120)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sys
 import wave
+from collections.abc import Iterable
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -58,12 +59,17 @@ def drop_only(mic: Pcm, clean: Pcm) -> Pcm:
     return out
 
 
+def write_wav(wav: Path, sounds: Iterable[Pcm]) -> None:
+    with wave.open(str(wav), "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", ""))
+        for sound in sounds:
+            out.writeframes(sound.tobytes())
+
+
 def speech(vad: SileroVad, sound: Pcm) -> list[Span]:
     with TemporaryDirectory() as folder:
         wav = Path(folder) / "track.wav"
-        with wave.open(str(wav), "wb") as out:
-            out.setparams((1, 2, RATE, 0, "NONE", ""))
-            out.writeframes(sound.tobytes())
+        write_wav(wav, [sound])
         return vad.speech(wav, progress=lambda _: None, cancel=Event())
 
 

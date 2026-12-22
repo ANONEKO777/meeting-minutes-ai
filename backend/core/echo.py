@@ -30,6 +30,7 @@ _PARTS = 12
 """The filter reaches this many blocks back, 384 ms: the way through the sound card and the room."""
 _KEEPS = 0.999
 _FIRST_DOUBT = 0.1
+_LEAST_PATH = 1e-2
 _FOLLOW_CLOCK = 0.05
 _MOST_TURN = 0.1
 """Samples a block, 200 ppm."""
@@ -39,8 +40,8 @@ _BANDS = np.array([12, 15, 18, 21, 26, 31, 38, 46, 55, 67, 81, 98, 119, 144, 175
 _AROUND = 3
 _LEAK_SHARE = 0.3
 _NOISE_SHARE = 0.1
-_STEP = 0.02
-_MOST_LEAK = 1.0
+_STEP = 0.01
+_MOST_LEAK = 0.0
 _USER_FROM = 0.3
 _MIN_USER = 4
 _PAD = 6
@@ -49,9 +50,16 @@ _ECHO_BEFORE = 3
 _ECHO_AFTER = 12
 LATENCY_BLOCKS = _AROUND + _MIN_USER + _PAD
 
-SETTINGS_KEY = (
-    f"echo1|{BLOCK}|{_PARTS}|{_KEEPS}|{_FIRST_DOUBT}|{_FOLLOW_CLOCK}|{_AROUND}|{_LEAK_SHARE}|{_NOISE_SHARE}"
-    f"|{_STEP}|{_MOST_LEAK}|{_USER_FROM}|{_MIN_USER}|{_PAD}|{_AUDIBLE}|{_ECHO_BEFORE}|{_ECHO_AFTER}"
+SETTINGS_KEY = "|".join(
+    map(
+        str,
+        (
+            "echo1",
+            *(BLOCK, _PARTS, _KEEPS, _FIRST_DOUBT, _LEAST_PATH, _FOLLOW_CLOCK, _MOST_TURN),
+            *(_AROUND, _LEAK_SHARE, _NOISE_SHARE, _STEP, _MOST_LEAK, _USER_FROM),
+            *(_MIN_USER, _PAD, _AUDIBLE, _ECHO_BEFORE, _ECHO_AFTER),
+        ),
+    )
 )
 _TINY = 1e-6
 _FULL_SCALE = 32768
@@ -107,8 +115,9 @@ class _Filter:
         self._hear_clock(change)
         self._path = _KEEPS * (self._path + change) * self._clock()
         size = _power(self._path)
-        # Without the mean, a band that has faded away would never be learnt again.
-        size = np.maximum(size, size.mean(axis=1, keepdims=True))
+        # Without these two, a band that has faded away would never be learnt again, nor a
+        # loudspeaker that is switched on in the middle of the meeting.
+        size = np.maximum(size, np.maximum(size.mean(axis=1, keepdims=True), _LEAST_PATH))
         kept = _KEEPS**2
         self._doubt = kept * (1 - gain * loud / 2) * self._doubt + (1 - kept) * size
 
@@ -192,6 +201,8 @@ class EchoRemover:
     def _take(self, mic: Sound, system: Sound) -> list[Samples]:
         echo = self._filter.echo(mic, system)
         rest = mic - echo
+        if rest @ rest > mic @ mic:
+            rest = mic
         self._held.append(rest)
         self._heard = self._heard[1:] + self._listener.hear(rest, echo)
         if len(self._held) <= LATENCY_BLOCKS:
