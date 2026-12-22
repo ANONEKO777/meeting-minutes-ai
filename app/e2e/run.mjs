@@ -1,7 +1,7 @@
 // Drives the built page the way a person does, against the mock.
 //   npm run e2e -- [edge|webkit] [name filter]        (both browsers when none is named)
 import assert from "node:assert/strict";
-import { BROWSERS, openPage, servePage, startMock } from "./lib.mjs";
+import { BROWSERS, needsClockSound, openPage, servePage, startMock } from "./lib.mjs";
 
 const [which, only = ""] = process.argv.slice(2);
 const names = which ? [which] : Object.keys(BROWSERS);
@@ -549,13 +549,17 @@ const page = await servePage();
 let failed = 0;
 for (const name of names) {
   const browser = await BROWSERS[name]();
+  const probe = await startMock();
+  const clockSound = await needsClockSound(name, browser, probe);
+  probe.close();
+  if (clockSound) console.log(`NOTE ${name} cannot load sound on this computer now, so the lanes play by the clock and its own player is not tested`);
   const todo = Object.entries(LANES).filter(([lane]) => lane.includes(only));
   const worker = async () => {
     const mock = await startMock();
     for (let next = todo.shift(); next; next = todo.shift()) {
       const [lane, run] = next;
       await mock.reset();
-      const s = await openPage(browser, page, mock);
+      const s = await openPage(browser, page, mock, { clockSound });
       try {
         await run(s, mock);
         assert.deepEqual(s.errors, [], "errors in the page");
