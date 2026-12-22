@@ -85,8 +85,8 @@ class SpeechServer:
             "CRISPASR_SCRATCH_DIR": scratch,
             "CRISPASR_API_KEYS": self._key,
         }
-        with (self._scratch / "log.txt").open("wb") as output:
-            try:
+        try:
+            with (self._scratch / "log.txt").open("wb") as output:
                 self._process = subprocess.Popen(
                     [*self._command, "--host", "127.0.0.1", "--port", str(self._port)],
                     cwd=self._folder,
@@ -96,8 +96,8 @@ class SpeechServer:
                     stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 )
-            except OSError as error:
-                raise self._failed(str(error)) from error
+        except OSError as error:
+            raise self._failed(str(error)) from error
         process_guard.adopt(self._process)
         deadline = time.monotonic() + _LOAD_TIMEOUT_S
         while not self._healthy():

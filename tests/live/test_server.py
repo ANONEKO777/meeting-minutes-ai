@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -77,11 +78,17 @@ def test_a_program_that_ends_while_loading_is_a_failure_a_person_can_read(tmp_pa
     assert failure.value.code == "live_engine_failed"
 
 
-def test_a_missing_program_is_a_failure_a_person_can_read(tmp_path: Path) -> None:
+def test_a_missing_program_is_a_failure_a_person_can_read_and_leaves_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
     server = SpeechServer([str(tmp_path / "nothing.exe")], tmp_path / "model.gguf")
     with pytest.raises(AppError) as failure:
         server.start()
     assert failure.value.code == "live_engine_failed"
+    assert list(temp.iterdir()) == []
 
 
 def test_another_program_on_this_computer_cannot_use_it(server: SpeechServer) -> None:
