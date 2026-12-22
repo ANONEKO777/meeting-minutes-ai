@@ -9,15 +9,16 @@ import struct
 import sys
 import threading
 import wave
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 from numpy.typing import NDArray
 
 from backend.core import processes
+from backend.core.echo import EchoRemover
 from backend.core.errors import AppError
 from backend.core.files import flush_to_disk, replace
 from backend.core.ports import Cancelled
@@ -121,6 +122,15 @@ def _whole(wav: Path):
         partial.unlink(missing_ok=True)
 
 
+@contextmanager
+def _pcm_wav(wav: Path) -> Generator[wave.Wave_write]:
+    with _whole(wav) as partial, partial.open("wb") as raw, wave.open(raw, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(SAMPLE_BYTES)
+        writer.setframerate(SAMPLE_RATE)
+        yield writer
+
+
 def convert(
     file: Path, wav: Path, *, tool_dir: Path | None = None, cancel: threading.Event | None = None
 ) -> None:
@@ -206,10 +216,7 @@ def mix(pcms: Sequence[Path], wav: Path, *, cancel: threading.Event | None = Non
         if len(handles) > 1:
             blocks(measure)
         gain = _FULL_SCALE / peak if peak > _FULL_SCALE else 1.0
-        with _whole(wav) as partial, partial.open("wb") as raw, wave.open(raw, "wb") as writer:
-            writer.setnchannels(1)
-            writer.setsampwidth(SAMPLE_BYTES)
-            writer.setframerate(SAMPLE_RATE)
+        with _pcm_wav(wav) as writer:
 
             def write(summed: NDArray[np.int32]) -> None:
                 scaled = summed if gain == 1.0 else np.trunc(summed * gain)
@@ -219,3 +226,26 @@ def mix(pcms: Sequence[Path], wav: Path, *, cancel: threading.Event | None = Non
     finally:
         for handle in handles:
             handle.close()
+
+
+def without_echo(
+    mic: Path, system: Path, wav: Path, *, cancel: threading.Event | None = None
+) -> None:
+    """The microphone track without the computer's sound, as long as the microphone track."""
+    remover = EchoRemover()
+
+    def samples(file: BinaryIO, wanted: int) -> NDArray[np.int16]:
+        """Silence where the file has ended."""
+        data = file.read(wanted * SAMPLE_BYTES)
+        found = np.frombuffer(data[: len(data) // SAMPLE_BYTES * SAMPLE_BYTES], dtype="<i2")
+        return np.pad(found.astype(np.int16), (0, wanted - len(found)))
+
+    total = pcm_samples(mic)
+    with mic.open("rb") as mine, system.open("rb") as played, _pcm_wav(wav) as writer:
+        for start in range(0, total, _BLOCK_SAMPLES):
+            if cancel is not None and cancel.is_set():
+                raise Cancelled
+            size = min(_BLOCK_SAMPLES, total - start)
+            clean = remover.feed(samples(mine, size), samples(played, size))
+            writer.writeframes(clean.astype("<i2").tobytes())
+        writer.writeframes(remover.flush().astype("<i2").tobytes())

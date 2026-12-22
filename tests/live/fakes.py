@@ -53,8 +53,8 @@ class FakeEngine:
             self._alive = False
             raise EngineLost("crashed")
         self.heard.append(samples)
-        level = int(np.abs(samples).max())
-        return WORDS.get(level, "")
+        level = int(np.median(np.abs(samples)))
+        return next((word for known, word in WORDS.items() if abs(known - level) < 500), "")
 
     def close(self) -> None:
         self.closed.set()

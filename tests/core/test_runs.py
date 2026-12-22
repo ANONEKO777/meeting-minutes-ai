@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import wave
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from backend.core import echo
 from backend.core.errors import AppError
 from backend.core.model import Step, Track
-from tests.core.support import Api, FakeEngines, running, tone, wait_for
+from tests.core.support import Api, FakeEngines, running, samples, tone, wait_for
 
 
 def test_an_imported_meeting_becomes_a_transcript_and_minutes(tmp_path: Path) -> None:
@@ -196,11 +196,6 @@ def test_a_service_that_stops_mid_run_leaves_a_meeting_that_goes_on(tmp_path: Pa
         assert engines.ran == ["diarize", "minutes"]
 
 
-def samples(wav: Path) -> np.ndarray[tuple[int], np.dtype[np.int16]]:
-    with wave.open(str(wav), "rb") as reader:
-        return np.frombuffer(reader.readframes(reader.getnframes()), dtype=np.int16)
-
-
 def two_track_engines() -> FakeEngines:
     return FakeEngines(
         said={
@@ -227,6 +222,40 @@ def test_a_recording_gives_the_microphone_to_one_person(tmp_path: Path) -> None:
         assert {p.name for p in (tmp_path / "data/meetings" / meeting / "cache").iterdir()} == {
             f"{step}.json" for step in Step
         }
+
+
+def test_the_microphone_is_recognised_without_what_it_heard_of_the_computer(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.default_rng(1)
+    system = (rng.normal(size=20 * 16_000) * 3000).astype("<i2")
+    mic = np.concatenate([np.zeros(1600, "<i2"), system[:-1600] // 2])
+    engines = two_track_engines()
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.recorded(mic.tobytes(), system.tobytes())
+        assert api.process(meeting)[0] == "done"
+        assert np.array_equal(engines.heard[Track.SYSTEM], system)
+        assert len(engines.heard[Track.MIC]) == len(mic)
+        assert np.abs(engines.heard[Track.MIC][5 * 16_000 :]).max() < 100
+        played = samples(tmp_path / "data" / "meetings" / meeting / "audio.wav")
+        assert np.array_equal(played, system + mic)
+
+
+def test_new_settings_for_the_echo_repeat_only_what_heard_the_microphone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engines = two_track_engines()
+    with running(tmp_path / "data", engines) as api:
+        recorded = api.recorded(tone(4000), tone(4000))
+        alone = api.recorded(tone(4000), b"")
+        for meeting in (recorded, alone):
+            api.process(meeting)
+        engines.ran.clear()
+        monkeypatch.setattr(echo, "SETTINGS_KEY", "other")
+        api.process(alone)
+        assert engines.ran == []
+        api.process(recorded)
+        assert engines.ran == ["vad", "vad", "asr mic", "asr system"]
 
 
 def test_loud_tracks_are_mixed_without_clipping_and_uneven_ones_to_the_longest(

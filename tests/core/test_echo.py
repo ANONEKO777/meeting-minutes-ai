@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from backend.core.echo import EchoRemover
+
+RATE = 16_000
+Sound = NDArray[np.float64]
+
+
+def talk(seconds: float, who: int, level: float = 3000) -> Sound:
+    """Syllables of noise with pauses, unlike those of anyone else."""
+    rng = np.random.default_rng(who)
+    count = int(seconds * RATE)
+    loud = np.repeat(rng.choice([0.0, 0.3, 1.0], count // 2400 + 1), 2400)[:count]
+    return rng.normal(size=count) * loud * level
+
+
+def silence(seconds: float) -> Sound:
+    return np.zeros(int(seconds * RATE))
+
+
+def heard(played: Sound, *, delay_ms: int, gain: float) -> Sound:
+    """`played` as it arrives at the microphone from a small speaker in a room."""
+    rng = np.random.default_rng(99)
+    late = delay_ms * RATE // 1000
+    room = rng.normal(size=1600) * np.exp(-np.arange(1600) / 300) * 0.1
+    room[0] = 1
+    pressed = np.tanh(played / 9000) * 9000
+    return np.concatenate([np.zeros(late), np.convolve(pressed, room)])[: len(played)] * gain
+
+
+def pcm(sound: Sound) -> NDArray[np.int16]:
+    hiss = np.random.default_rng(7).normal(scale=10, size=len(sound))
+    return np.clip(sound + hiss, -32768, 32767).astype(np.int16)
+
+
+def cleaned(mic: NDArray[np.int16], system: NDArray[np.int16], step: int = 16_000):
+    remover = EchoRemover()
+    parts = [
+        remover.feed(mic[at : at + step], system[at : at + step]) for at in range(0, len(mic), step)
+    ]
+    return np.concatenate([*parts, remover.flush()])
+
+
+def loudness(sound: NDArray[np.int16], start_s: float, end_s: float) -> float:
+    return float(np.std(sound[int(start_s * RATE) : int(end_s * RATE)]))
+
+
+def kept(sound: NDArray[np.int16], user: Sound, start_s: float, end_s: float) -> float:
+    """1.0 when the stretch is the user's voice alone, 0.0 when nothing of it is left."""
+    part = slice(int(start_s * RATE), int(end_s * RATE))
+    return float(np.corrcoef(sound[part], user[part])[0, 1])
+
+
+@pytest.mark.parametrize(("delay_ms", "gain"), [(5, 0.1), (120, 0.5), (280, 1.5)])
+def test_only_the_user_is_left_of_a_microphone_that_hears_the_loudspeaker(
+    delay_ms: int, gain: float
+) -> None:
+    others = talk(60, who=1)
+    user = np.concatenate([silence(30), talk(10, who=2), silence(20)])
+    mic = pcm(heard(others, delay_ms=delay_ms, gain=gain) + user)
+    clean = cleaned(mic, pcm(others))
+    assert len(clean) == len(mic)
+    assert loudness(clean, 10, 29) < 0.05 * loudness(mic, 10, 29)
+    assert loudness(clean, 42, 60) < 0.05 * loudness(mic, 42, 60)
+    assert kept(clean, user, 30, 40) > 0.9
+
+
+def test_a_clock_that_is_off_is_followed() -> None:
+    others = talk(120, who=1)
+    at = np.arange(len(others)) * (1 + 40e-6)
+    drifted = np.interp(at, np.arange(len(others)), others)
+    user = np.concatenate([silence(90), talk(10, who=2), silence(20)])
+    mic = pcm(heard(drifted, delay_ms=60, gain=0.7) + user)
+    clean = cleaned(mic, pcm(others))
+    assert loudness(clean, 60, 89) < 0.08 * loudness(mic, 60, 89)
+    assert kept(clean, user, 90, 100) > 0.9
+
+
+def test_without_any_sound_of_the_computer_nothing_changes() -> None:
+    mic = pcm(talk(10, who=2, level=60))
+    assert np.array_equal(cleaned(mic, np.zeros_like(mic)), mic)
+
+
+def test_with_a_headset_every_word_stays() -> None:
+    user = np.concatenate([talk(30, who=2), silence(10), talk(20, who=3, level=300)])
+    clean = cleaned(pcm(user), pcm(talk(60, who=1)))
+    for start in range(0, 30, 5):
+        assert kept(clean, user, start, start + 5) > 0.98
+    for start in range(40, 60, 5):
+        assert kept(clean, user, start, start + 5) > 0.9
+
+
+def test_the_size_of_the_pieces_does_not_matter() -> None:
+    others = talk(8, who=1)
+    mic, system = pcm(heard(others, delay_ms=40, gain=0.5)), pcm(others)
+    whole = cleaned(mic, system, step=len(mic))
+    assert np.array_equal(cleaned(mic, system, step=777), whole)
+    assert len(cleaned(mic[:100], system[:100])) == 100

@@ -12,6 +12,12 @@ def speech(ms: int, level: int = 8000) -> Samples:
     return np.full(ms * SAMPLES_PER_MS, level, dtype=np.int16)
 
 
+def voice(ms: int, level: int, who: int) -> Samples:
+    """As loud as `speech`, and unlike the voice of anyone else."""
+    signs = np.random.default_rng(who).choice([-1, 1], ms * SAMPLES_PER_MS)
+    return (signs * level).astype(np.int16)
+
+
 def silence(ms: int) -> Samples:
     return np.zeros(ms * SAMPLES_PER_MS, dtype=np.int16)
 
