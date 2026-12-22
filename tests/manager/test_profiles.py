@@ -159,7 +159,7 @@ def test_a_large_windows_card_runs_everything_on_cuda() -> None:
         {
             "recognizer": ("qwen3-asr-1.7b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "aligner": ("qwen3-forced-aligner-0.6b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
-            "live": ("whisper-large-v3-turbo", "whispercpp-b5454-win-cuda12.4", "cuda"),
+            "live": ("qwen3-asr-1.7b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
             "language_model": ("qwen3-8b-q4_k_m", llama, "cuda"),
         },
@@ -174,7 +174,7 @@ def test_a_small_mac_recognises_on_metal_and_writes_with_the_gpu_off() -> None:
         "small",
         {
             "recognizer": whisper,
-            "live": whisper,
+            "live": ("whisper-large-v3-turbo", "crispasr-v0.8.49-macos-metal", "metal"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
             "language_model": ("qwen3-8b-q4_k_m", "llama.cpp-b12068-macos-metal", "cpu"),
         },
@@ -206,6 +206,11 @@ def test_an_old_nvidia_driver_gives_the_profile_it_can_run_and_says_what_to_upda
     old = choose(Platform.WIN_X64, 24, "551.9")
 
     assert between.profile.id == "medium"
-    assert any("570.65" in warning for warning in between.warnings)
+    assert between.stages[Role.RECOGNIZER].device is Device.CUDA
+    assert Role.LIVE not in between.stages
+    assert [("570.65" in w, "即時字幕" in w) for w in between.warnings] == [
+        (True, False),
+        (True, True),
+    ]
     assert old.profile.id == "cpu"
     assert choose(Platform.WIN_X64, 24, "570.65").profile.id == "large"

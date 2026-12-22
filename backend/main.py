@@ -21,7 +21,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import APIRouter, FastAPI
 
-from backend.api import errors, jobs, meetings, setup
+from backend.api import errors, jobs, live, meetings, setup
 from backend.api.auth import Guard, GuardConfig, app_origins, local_hosts, new_token
 from backend.api.services import Services
 from backend.core import parent_watch
@@ -32,8 +32,9 @@ from backend.core.jobs import JobBook
 from backend.core.pipeline import Ports
 from backend.core.process_guard import stop_children_on_signals
 from backend.core.store import MeetingStore
-from backend.engines.installed import installed_ports
+from backend.engines.installed import caption_files, installed_ports
 from backend.engines.paths import clear_abandoned_work
+from backend.live.service import LiveCaptions, installed_ears
 from backend.manager.folders import Folders
 from backend.manager.resolve import resolve
 
@@ -86,7 +87,13 @@ class Part:
 
 def other_parts(services: Services) -> list[Part]:
     """Where live captions and the setup page are connected."""
+    captions = LiveCaptions(
+        services.store.folder,
+        lambda: installed_ears(caption_files(lambda role: resolve(role, services.folders))),
+        services.jobs.model_gate,
+    )
     return [
+        Part(live.router(captions), captions.shutdown),
         Part(
             setup.router(
                 services.folders, lambda work: services.jobs.submit(work, uses_model=False)

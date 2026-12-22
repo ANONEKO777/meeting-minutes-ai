@@ -7,7 +7,7 @@ from pathlib import Path
 
 from backend.core.errors import AppError
 from backend.core.model import MeetingId
-from backend.live.server import SpeechServer, crispasr_command
+from backend.live.server import Family, SpeechServer, crispasr_command
 from backend.live.session import Ears, LiveSession
 from backend.live.vad import load_vad, silero
 
@@ -18,6 +18,7 @@ class LiveFiles:
     asr_model: Path
     vad_model: Path
     """silero_vad.onnx"""
+    family: Family = "qwen3"
     gpu: bool = True
 
 
@@ -25,7 +26,7 @@ def installed_ears(files: LiveFiles) -> Ears:
     if not all(path.is_file() for path in (files.crispasr, files.asr_model, files.vad_model)):
         raise AppError("live_not_installed", "即時字幕需要的模型還沒有下載，請先到設定下載。")
     network = load_vad(files.vad_model)
-    command = crispasr_command(files.crispasr, files.asr_model, gpu=files.gpu)
+    command = crispasr_command(files.crispasr, files.asr_model, family=files.family, gpu=files.gpu)
     return Ears(SpeechServer(command, files.asr_model), lambda: silero(network))
 
 

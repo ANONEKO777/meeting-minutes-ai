@@ -15,7 +15,7 @@ inferred.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -51,7 +51,8 @@ class Profile:
     recognizer: str
     aligner: str | None
     live: str | None
-    """None where no recogniser keeps up with speech: speech-subtitle-ai measured about 10 seconds
+    """The model the profile has for the transcript, so captions need no download of their own.
+    None where no recogniser keeps up with speech: speech-subtitle-ai measured about 10 seconds
     of CPU for each 5 seconds of sound."""
     recognizer_on_gpu: bool
     llm_on_gpu: bool
@@ -59,7 +60,7 @@ class Profile:
 
 
 PROFILES = (
-    Profile("large", "高階", 11_000, 32_000, QWEN_ASR, QWEN_ALIGNER, WHISPER, True, True, 16_384),
+    Profile("large", "高階", 11_000, 32_000, QWEN_ASR, QWEN_ALIGNER, QWEN_ASR, True, True, 16_384),
     Profile("medium", "標準", 7_168, 15_000, WHISPER, None, WHISPER, True, True, 8_192),
     Profile("small", "精簡", 3_800, 7_500, WHISPER, None, WHISPER, True, False, 8_192),
     Profile("cpu", "只用 CPU", 0, 0, WHISPER, None, None, False, False, 8_192),
@@ -99,10 +100,15 @@ class Selection:
         return tuple(found.values())
 
 
-def _stage(model: Model, wanted: Device, registry: Registry) -> Stage:
-    if model.engine is None:
+CAPTIONS_ENGINE = "crispasr"
+"""Runs the captions with either model. Its server takes a key and refuses web pages, and the one
+of whisper.cpp does neither."""
+
+
+def _stage(model: Model, engine: str | None, wanted: Device, registry: Registry) -> Stage:
+    if engine is None:
         return Stage(model, None, Device.CPU)
-    builds = {r.backend: r for r in registry.runtimes if r.engine == model.engine}
+    builds = {r.backend: r for r in registry.runtimes if r.engine == engine}
     if wanted in builds:
         return Stage(model, builds[wanted], wanted)
     # A Mac has one build, which also runs with its GPU off.
@@ -124,7 +130,9 @@ def _stages(profile: Profile, platform: Platform, registry: Registry) -> Mapping
         Role.DIARIZATION: (diarization, asr_device),
     }
     return {
-        role: _stage(model, device, registry)
+        role: _stage(
+            model, CAPTIONS_ENGINE if role is Role.LIVE else model.engine, device, registry
+        )
         for role, (model, device) in wanted.items()
         if model is not None
     }
@@ -134,10 +142,10 @@ def _numbers(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def _newer_driver_needed(stages: Mapping[Role, Stage], driver: str | None) -> str | None:
+def _newer_driver_needed(stages: Iterable[Stage], driver: str | None) -> str | None:
     if driver is None:
         return None
-    needed = [s.runtime.min_driver for s in stages.values() if s.runtime and s.runtime.min_driver]
+    needed = [s.runtime.min_driver for s in stages if s.runtime and s.runtime.min_driver]
     newest = max(needed, key=_numbers, default=None)
     return newest if newest and _numbers(newest) > _numbers(driver) else None
 
@@ -160,7 +168,8 @@ def _reason(hardware: Hardware, profile: Profile) -> str:
 
 
 def select(hardware: Hardware, registry: Registry) -> Selection:
-    """The first profile that the memory and the driver of this computer allow."""
+    """The first profile that the memory and the driver of this computer allow. A driver that is
+    only too old for captions costs the captions, not the profile."""
     registry = registry.on(hardware.platform)
     gpu = hardware.gpu
     memory = (gpu.memory_mib if gpu else None) or 0
@@ -168,15 +177,24 @@ def select(hardware: Hardware, registry: Registry) -> Selection:
     warnings: list[str] = []
     fitting = [p for p in PROFILES if memory >= (p.mac_mib if mac else p.card_mib)]
     profile = fitting[0]
+    driver = gpu.driver if gpu else None
+
+    def needed_by(stages: Mapping[Role, Stage]) -> str | None:
+        return _newer_driver_needed((s for r, s in stages.items() if r is not Role.LIVE), driver)
+
     stages = _stages(profile, hardware.platform, registry)
-    needed = _newer_driver_needed(stages, gpu.driver if gpu else None)
+    needed = needed_by(stages)
     if needed is not None:
         warnings.append(f"NVIDIA 驅動程式要更新到 {needed} 以上，才能用「{profile.label}」設定。")
         for profile in fitting[1:]:
             stages = _stages(profile, hardware.platform, registry)
-            if _newer_driver_needed(stages, gpu.driver if gpu else None) is None:
+            if needed_by(stages) is None:
                 break
-    if Role.LIVE not in stages:
+    captions = stages.get(Role.LIVE)
+    if captions and (needed := _newer_driver_needed([captions], driver)):
+        stages = {role: stage for role, stage in stages.items() if role is not Role.LIVE}
+        warnings.append(f"NVIDIA 驅動程式要更新到 {needed} 以上，才能在會議中顯示即時字幕。")
+    elif captions is None:
         warnings.append("這台電腦不能在會議中顯示即時字幕。錄音停止後仍會產生逐字稿。")
     ram = hardware.ram_mib
     llm_on_cpu = stages[Role.LANGUAGE_MODEL].device is Device.CPU

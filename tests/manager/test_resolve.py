@@ -104,18 +104,21 @@ def test_a_read_only_folder_fills_in_what_the_data_folder_lacks(tmp_path: Path) 
     assert resolve(Role.VAD, folders, hardware=PC, registry=REGISTRY).model.is_relative_to(own)
 
 
-def test_a_mac_finds_the_whisper_program_inside_the_app(tmp_path: Path) -> None:
+def test_a_mac_finds_the_whisper_program_inside_the_app_and_captions_use_crispasr(
+    tmp_path: Path,
+) -> None:
     data, bundle = tmp_path / "data", tmp_path / "bundle"
     put(REGISTRY.model("whisper-large-v3-turbo"), data)
     folders = Folders(data, bundle=bundle)
-    assert failure(Role.LIVE, folders, MAC).code == "app_incomplete"
+    assert failure(Role.RECOGNIZER, folders, MAC).code == "app_incomplete"
 
     program = bundle / "runtimes/whispercpp-b5454-macos-metal/whisper-cli"
     program.parent.mkdir(parents=True)
     program.touch()
 
-    live = resolve(Role.LIVE, folders, hardware=MAC, registry=REGISTRY)
-    assert (live.program, live.device) == (program, Device.METAL)
+    recognizer = resolve(Role.RECOGNIZER, folders, hardware=MAC, registry=REGISTRY)
+    assert (recognizer.program, recognizer.device) == (program, Device.METAL)
+    assert "CrispASR" in failure(Role.LIVE, folders, MAC).message
 
 
 def test_a_job_this_computer_cannot_do_is_told_from_a_missing_download(tmp_path: Path) -> None:

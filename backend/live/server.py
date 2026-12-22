@@ -21,6 +21,7 @@ import time
 import wave
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 
@@ -28,6 +29,8 @@ from backend.core import process_guard
 from backend.core.errors import AppError
 from backend.live.audio import BYTES_PER_SAMPLE, SAMPLE_RATE, Samples
 
+Family = Literal["qwen3", "whisper"]
+"""The kind of model, as CrispASR names it."""
 TRANSCRIBE_PATH = "/v1/audio/transcriptions"
 _LOAD_TIMEOUT_S = 180.0
 _REQUEST_TIMEOUT_S = 60.0
@@ -42,9 +45,11 @@ class EngineLost(Exception):
     """The program died, hung or answered with an error. Starting it again may help."""
 
 
-def crispasr_command(binary: Path, model: Path, *, gpu: bool = True) -> list[str]:
+def crispasr_command(
+    binary: Path, model: Path, *, family: Family = "qwen3", gpu: bool = True
+) -> list[str]:
     # `-l auto` would download a language model and add its time to every piece.
-    command = [str(binary), "--server", "--backend", "qwen3", "-m", str(model), "-l", "zh"]
+    command = [str(binary), "--server", "--backend", family, "-m", str(model), "-l", "zh"]
     return command if gpu else [*command, "--gpu-backend", "cpu"]
 
 

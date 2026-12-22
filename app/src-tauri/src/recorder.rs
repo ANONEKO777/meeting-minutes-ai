@@ -125,7 +125,7 @@ pub struct Levels {
 pub fn engine() -> Box<dyn Capture> {
     #[cfg(debug_assertions)]
     if std::env::var_os("MMA_STAND_IN_CAPTURE").is_some() {
-        return Box::new(stand_in::Silence);
+        return Box::new(stand_in::StandIn);
     }
     Box::new(real::Engine)
 }

@@ -1,5 +1,6 @@
-//! Records silence. With `MMA_STAND_IN_CAPTURE` set, a debug build uses this instead of the real
-//! engine, so the window can be tried without opening a microphone.
+//! Records silence, or a sound file. With `MMA_STAND_IN_CAPTURE` set, a debug build uses this
+//! instead of the real engine, so the window can be tried without opening a microphone. When it
+//! names a file of 16 kHz mono 16-bit samples, that is what both tracks hear first.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -14,14 +15,14 @@ use crate::failure::Failure;
 const STEP_MS: u64 = 100;
 const STEP: [u8; 16 * 2 * STEP_MS as usize] = [0; 16 * 2 * STEP_MS as usize];
 
-pub struct Silence;
+pub struct StandIn;
 
 struct Recording {
     end: Sender<()>,
     thread: JoinHandle<std::io::Result<u64>>,
 }
 
-impl Capture for Silence {
+impl Capture for StandIn {
     fn sources(&self) -> Result<Sources, Failure> {
         let device = |id: &str, name: &str| Device {
             id: id.into(),
@@ -52,15 +53,20 @@ impl Capture for Silence {
                 tracks.push(File::create(folder.join(name)).map_err(failed)?);
             }
         }
+        let sound = std::env::var_os("MMA_STAND_IN_CAPTURE")
+            .and_then(|path| fs::read(path).ok())
+            .unwrap_or_default();
         state(&folder, "recording").map_err(failed)?;
         let (end, ended) = channel();
         let thread = std::thread::spawn(move || {
             let mut ms = 0;
+            let mut heard = sound.chunks_exact(STEP.len());
             while ended.recv_timeout(Duration::from_millis(STEP_MS))
                 == Err(RecvTimeoutError::Timeout)
             {
+                let step = heard.next().unwrap_or(&STEP);
                 for track in &mut tracks {
-                    track.write_all(&STEP)?;
+                    track.write_all(step)?;
                 }
                 ms += STEP_MS;
                 tell(News::Levels(Levels {

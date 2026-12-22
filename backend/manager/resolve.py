@@ -20,8 +20,9 @@ _shipped_registry = cache(load)
 class Engine:
     role: Role
     engine: str | None
-    """`whispercpp`, `crispasr`, `llama.cpp` or a later one. None when the backend opens `model`
-    itself."""
+    """What the model is made for: `whispercpp`, `crispasr`, `llama.cpp` or a later one. None when
+    the backend opens `model` itself. `program` is that program, except for captions, where
+    CrispASR runs every model."""
     program: Path | None
     model: Path
     """The main file of the model."""

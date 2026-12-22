@@ -7,13 +7,13 @@ import pytest
 
 from backend.core.errors import AppError
 from backend.engines.crispasr import CrispAsr
-from backend.engines.installed import installed_ports
+from backend.engines.installed import caption_files, installed_ports
 from backend.engines.whispercpp import WhisperCpp
 from backend.manager.folders import Folders
 from backend.manager.hardware import Hardware
 from backend.manager.profiles import Role, select
 from backend.manager.resolve import Engine, resolve
-from tests.manager.test_resolve import NO_CARD, PC, REGISTRY, put
+from tests.manager.test_resolve import MAC, NO_CARD, PC, REGISTRY, put
 
 
 def finder(root: Path, hardware: Hardware) -> Callable[[Role], Engine]:
@@ -28,6 +28,20 @@ def test_a_run_uses_the_recogniser_that_suits_the_computer(
         put(asset, tmp_path)
 
     assert isinstance(installed_ports(finder(tmp_path, hardware)).recognizer, recognizer)
+
+
+@pytest.mark.parametrize(("hardware", "family"), [(PC, "qwen3"), (MAC, "whisper")])
+def test_captions_run_the_model_of_the_transcript_in_crispasr(
+    tmp_path: Path, hardware: Hardware, family: str
+) -> None:
+    for asset in select(hardware, REGISTRY).assets:
+        put(asset, tmp_path)
+    find = finder(tmp_path, hardware)
+
+    files = caption_files(find)
+
+    assert files.asr_model == find(Role.RECOGNIZER).model
+    assert (files.crispasr.stem, files.family, files.gpu) == ("crispasr", family, True)
 
 
 def test_a_run_without_its_models_says_which_to_download(tmp_path: Path) -> None:

@@ -127,17 +127,17 @@ def test_size_licence_and_source_are_shown_before_anything_is_fetched(
     assert reply["hardware"]["gpu_name"] == "RTX 4090"
     assert reply["hardware"]["vram_bytes"] == 24564 * 2**20
     assert reply["profile"]["id"] == "large"
-    assert reply["profile"]["roles"]["live"] == "whisper-large-v3-turbo"
+    assert reply["profile"]["roles"]["live"] == "qwen3-asr-1.7b-q8_0"
     assert reply["folder"] == str(tmp_path / "data")
-    assert len(reply["models"]) == 8
+    assert len(reply["models"]) == 6
     for row in reply["models"]:
         assert row["state"] == "missing"
         assert row["size_bytes"] > 0
         assert row["license"]
         assert row["license_url"].startswith("https://")
         assert row["sources"]
-    whisper = models(client)["whispercpp-b5454-win-cuda12.4"]
-    assert "NVIDIA CUDA EULA" in whisper["license"]
+    llama = models(client)["llama.cpp-b12068-win-cuda12.4"]
+    assert "NVIDIA CUDA EULA" in llama["license"]
     assert server.ranges == []
     assert not (tmp_path / "data").exists()
 
