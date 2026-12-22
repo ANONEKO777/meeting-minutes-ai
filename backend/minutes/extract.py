@@ -217,7 +217,7 @@ class _Reader:
     def notes(self, reply: str) -> Notes:
         def read(doc: dict[str, Any]) -> Notes:
             topics = [
-                Topic(self._text(row["title"]), tuple(self._items(row["points"])))
+                Topic(self._text(row["title"]), tuple(self._items(row["points"], anaphora=False)))
                 for row in doc["topics"]
             ]
             return Notes(
@@ -247,33 +247,32 @@ class _Reader:
     def _text(self, value: str) -> str:
         return tidy(value, self._spoken)
 
-    def _items(self, rows: Any) -> list[Found]:
+    def _items(self, rows: Any, *, anaphora: bool = True) -> list[Found]:
         return [
             Found(self._text(row["text"]), tuple(line.id for line in lines))
             for row in rows
-            if (lines := self._support(row))
+            if (lines := self._support(row, anaphora=anaphora))
         ]
 
-    def _support(self, row: dict[str, Any]) -> list[Utterance]:
+    def _support(self, row: dict[str, Any], *, anaphora: bool = True) -> list[Utterance]:
         """The lines that hold up an item, or none when it has to be left out.
 
-        A small model counts lines badly but copies words well. So where it was asked for a
-        `quote`, the lines are those around the one that holds the quote, and an item whose quote
-        nobody said is dropped. The previous block has already reported what only its lines
-        support."""
+        A small model counts lines badly but copies words well. So the lines are those around
+        the one that holds the quote, and an item whose quote nobody said is dropped. The
+        previous block has already reported what only its lines support.
+
+        With `anaphora`, 「這個先放著」 is enough when a line shortly before says what 「這個」 is.
+        A decision needs that. A point can be left out, so its own lines have to carry it.
+        """
         shown = self._shown
         text = self._text(row["text"])
         numbers: set[int] = {n for n in row["evidence"] if type(n) is int and 1 <= n <= len(shown)}
-        if "quote" in row:
-            at = self._place(row["quote"])
-            numbers = {at, *(n for n in numbers if abs(n - at) <= _REACH)} if at else set[int]()
-        if numbers and not any(self._speaks_of(text, n) for n in numbers):
-            # 「這個先放著」 says the outcome, and a line just before it says of what.
-            first = min(numbers)
-            before = range(first - 1, max(0, first - 1 - _SUBJECT_REACH), -1)
-            subject = next((n for n in before if self._speaks_of(text, n)), None)
-            numbers = {subject, *numbers} if subject else set[int]()
+        at = self._place(row["quote"])
+        numbers = {at, *(n for n in numbers if abs(n - at) <= _REACH)} if at else set[int]()
         numbers = self._with_figures(text, numbers)
+        if not any(self._speaks_of(text, n) for n in numbers):
+            subject = self._subject(text, min(numbers)) if numbers and anaphora else None
+            numbers = {subject, *numbers} if subject else set[int]()
         lines = [shown[n - 1] for n in sorted(numbers)]
         if not (text and any(line.id in self._new for line in lines)):
             log.info("left out an item without support")
@@ -307,8 +306,13 @@ class _Reader:
             if any(abs(n - m) <= around for m in numbers)
         )
 
+    def _subject(self, text: str, first: int) -> int | None:
+        before = range(first - 1, max(0, first - 1 - _SUBJECT_REACH), -1)
+        return next((n for n in before if self._speaks_of(text, n)), None)
+
     def _speaks_of(self, text: str, number: int) -> bool:
-        return bool(pairs(text) & pairs(self._names.said(self._shown[number - 1])))
+        """The name of who speaks does not count: every claim about a person would pass."""
+        return bool(pairs(text) & pairs(self._shown[number - 1].text))
 
     def _place(self, quote: str) -> int | None:
         """The number of the line that says `quote`."""

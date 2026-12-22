@@ -423,6 +423,15 @@ def test_a_claim_that_its_long_line_does_not_make_reaches_neither_chapter_nor_su
     assert claim not in model.summary_records[0]
 
 
+def test_a_point_that_its_own_line_does_not_make_is_dropped() -> None:
+    transcript = meeting(
+        ("s1", "兩萬筆舊工單就交給你囉。"), ("s2", "最好是啦。"), ("s1", "發布時間延一週。")
+    )
+    topic = notes(("工單", [("志豪願意搬舊工單", [2]), ("發布時間延一週", [3])]))
+    (chapter,) = write(transcript, FakeModel(notes=[topic])).chapters
+    assert [point.text for point in chapter.points] == ["發布時間延一週"]
+
+
 def test_an_item_also_points_at_the_line_that_says_its_number() -> None:
     transcript = meeting(
         ("s1", "預算我建議一百二十萬。"), ("s2", "同意。"), ("s1", "好，預算就照這個。")
