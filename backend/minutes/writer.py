@@ -365,9 +365,13 @@ class _Assembly:
 
 
 def _decision_text(decision: Decision) -> str:
-    if not decision.replaced:
+    """The model may give the old decision the words of the new one. Then there is no more to say."""
+    texts = [
+        each.text for each in decision.replaced if likeness(each.text, decision.found.text) < 1
+    ]
+    if not texts:
         return decision.found.text
-    old = "」、「".join(each.text for each in decision.replaced)
+    old = "」、「".join(texts)
     return f"{decision.found.text}（取代先前的「{old}」）"
 
 

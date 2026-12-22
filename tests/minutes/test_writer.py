@@ -215,6 +215,18 @@ def test_a_later_decision_replaces_the_earlier_one_and_says_so() -> None:
     assert only.evidence == ("u1", "u2")
 
 
+def test_a_replaced_decision_with_the_same_words_is_not_mentioned() -> None:
+    model = FakeModel(
+        [
+            matters([decision("活動六月三號開始", 1)]),
+            matters([decision("活動六月三號開始。", 1)]),
+        ],
+        relation=lambda earlier, later: "後者改掉前者",
+    )
+    (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
+    assert only.text == "活動六月三號開始。"
+
+
 def test_a_repeated_decision_is_one_with_all_evidence() -> None:
     model = FakeModel(
         [
