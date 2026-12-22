@@ -1,6 +1,7 @@
 """Build the installers of the system this runs on, from the lock files and the pinned tools.
 
     python scripts/release/build_app.py
+    python scripts/release/build_app.py --older <folder>
 
 First `build_tools.py` has to have filled `installer/build/tools/<system>/`. This packs the backend
 with PyInstaller, collects the license texts, runs `tauri build` with `installer/<system>.conf.json`
@@ -12,10 +13,15 @@ over the app's own configuration, and puts the files under the names a release g
     Linux      the AppImage and the .deb
 
 Nothing here is signed for the updater. That happens where nothing is built (release_files.py).
+
+`--older`, after a first run, makes what try_update.py needs: the same app as version 0.0.1, which
+trusts a key that is made here and thrown away, and the latest.json that offers it the new one.
 """
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import platform
 import re
@@ -23,6 +29,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -119,12 +126,12 @@ def collect_licenses(system: str) -> None:
     shutil.copy(ROOT / "installer" / "python-libraries-licenses.txt", licenses)
 
 
-def bundle(system: str) -> None:
+def bundle(system: str, *more: str | Path) -> None:
     shutil.rmtree(BUNDLE, ignore_errors=True)
     tools = bundler_tools.seed(BUILD / "bundler") if system == "linux" else {}
     said = run(
         "npx", "tauri", "build", "--verbose", "--bundles", BUNDLES[system],
-        "--config", ROOT / "installer" / f"{system}.conf.json", "--", "--locked",
+        "--config", ROOT / "installer" / f"{system}.conf.json", *more, "--", "--locked",
         cwd=ROOT / "app", env=tools,
     )  # fmt: skip
     if system == "linux":
@@ -164,11 +171,56 @@ def gather(system: str, version: str) -> None:
         print(f"{path.name}: {path.stat().st_size:,} bytes")
 
 
+OLDER = {"windows": "windows-x86_64", "linux": "linux-x86_64"}
+"""The update that try_update.py can drive on each system. A Mac's web view takes no orders."""
+UPDATE_PORT = 18099
+
+
+def make_older(system: str, version: str, out: Path) -> None:
+    name = OLDER[system]
+    new = OUT / updates(version)[name]
+    out.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as folder:
+        key, overlay = Path(folder) / "key", Path(folder) / "older.json"
+        cli = ("node", ROOT / "app" / "node_modules" / "@tauri-apps" / "cli" / "tauri.js", "signer")
+        run(*cli, "generate", "--write-keys", key, "--password", "throwaway", "--ci")
+        updater = {
+            "pubkey": key.with_suffix(".pub").read_text(encoding="utf-8").strip(),
+            # The offer comes from this computer.
+            "dangerousInsecureTransportProtocol": True,
+        }
+        overlay.write_text(json.dumps({"version": "0.0.1", "plugins": {"updater": updater}}))
+        bundle(system, "--config", overlay)
+        run(*cli, "sign", "--private-key-path", key, "--password", "throwaway",
+            "--app-version", version, new)  # fmt: skip
+    signature = new.with_name(new.name + ".sig")
+    offer = {
+        "version": version,
+        "notes": "試用更新",
+        "platforms": {
+            name: {
+                "signature": signature.read_text(encoding="utf-8").strip(),
+                "url": f"http://127.0.0.1:{UPDATE_PORT}/{new.name}",
+            }
+        },
+    }
+    signature.unlink()
+    (out / "latest.json").write_text(json.dumps(offer), encoding="utf-8")
+    older = only(BUNDLE / ("nsis" if system == "windows" else "appimage"), f"*{new.suffix}")
+    shutil.copy(older, out / f"older{new.suffix}")
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--older", type=Path)
+    older: Path | None = parser.parse_args().older
     system = SYSTEMS[sys.platform]
     print(f"Python {platform.python_version()} with {ssl.OPENSSL_VERSION}")
     try:
         version = check(ROOT)
+        if older is not None:
+            make_older(system, version, older)
+            return 0
         if not (BUILD / "tools" / system / "ffmpeg").is_dir():
             raise BuildError(f"no tools for {system}: run scripts/release/build_tools.py first")
         run("npm", "ci", cwd=ROOT / "app")

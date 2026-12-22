@@ -125,6 +125,18 @@ jobs:
           if-no-files-found: error
           # The signing waits for a person's approval, and needs these files then.
           retention-days: 5
+      - &older
+        name: The same app as an older version, for the trial of an update
+        if: ${{ !inputs.fresh }}
+        run: uv run --locked --group build python scripts/release/build_app.py --older installer/build/older
+      - &upload-older
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.fresh }}
+        with:
+          name: older-${{ github.job }}
+          path: installer/build/older/
+          if-no-files-found: error
+          retention-days: 3
 
   # The oldest system whose libraries the app supports.
   linux:
@@ -157,6 +169,8 @@ jobs:
           uv run --no-project python scripts/release/sources.py \
             --appdir "$RUNNER_TEMP/appimage/squashfs-root" --out "installer/build/release/$name"
       - *upload
+      - *older
+      - *upload-older
 
   macos:
     runs-on: macos-15
@@ -256,3 +270,48 @@ jobs:
           uv run --no-project python scripts/release/try_app.py install release/*.dmg \
             --clip clip/speech.wav --pictures pictures
       - *pictures
+
+  # Not for a version that goes out: these use an app that trusts a throwaway key.
+  update-windows:
+    needs: windows
+    if: ${{ !inputs.fresh }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-windows
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: older-windows
+          path: older
+      - name: An older app updates itself
+        run: uv run --no-project python scripts/release/try_update.py older release/*-setup.exe
+
+  update-linux:
+    needs: linux
+    if: ${{ !inputs.fresh }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: older-linux
+          path: older
+      - name: A screen, a session bus, FUSE and a driver for the page
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb imagemagick dbus libfuse2 webkit2gtk-driver
+      - name: An older AppImage updates itself
+        run: |
+          dbus-run-session -- uv run --no-project python scripts/release/try_update.py older release/*.AppImage
