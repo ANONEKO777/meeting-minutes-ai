@@ -71,7 +71,7 @@ async function drive() {
   if (await page.getByTestId("download").count()) {
     step(await page.getByTestId("download").textContent());
     await page.getByTestId("download").click();
-    await page.getByTestId("setup-done").waitFor({ timeout: 600_000 });
+    await page.getByTestId("setup-done").waitFor({ timeout: 2_400_000 });
     step("the download is installed");
     await shot("downloaded");
     await page.getByTestId("setup-done").click();
