@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+import random
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from backend.core.model import Step, Track
+from backend.core import edits
+from backend.core.model import (
+    Origin,
+    Speaker,
+    SpeakerId,
+    Step,
+    Track,
+    Transcript,
+    Utterance,
+    UtteranceId,
+)
 from tests.core.support import Api, FakeEngines, running, tone
 
 
@@ -227,6 +239,204 @@ def test_a_line_is_not_cut_while_the_minutes_are_written(tmp_path: Path) -> None
         line = utterances(api, meeting)[0]["id"]
         at = f"/meetings/{meeting}/utterances/{line}/split"
         assert api.error("POST", at, {"at": 4, "new_id": "half"}) == (409, "meeting_busy")
+        engines.release.set()
+        assert api.events(job)[-1][0] == "done"
+        assert len(utterances(api, meeting)) == 2
+
+
+def said(id: str, start: int, end: int, text: str, **change: Any) -> Utterance:
+    line = Utterance(UtteranceId(id), start, end, SpeakerId("s1"), text, Track.MIX, Origin.MODEL)
+    return replace(line, **change)
+
+
+def transcript(*lines: Utterance) -> Transcript:
+    return Transcript((Speaker(SpeakerId("s1"), "說話者 1", None),), lines)
+
+
+def test_a_line_is_joined_with_the_next_one(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        first, second = utterances(api, meeting)
+        api.call("PATCH", f"/meetings/{meeting}/utterances/{second['id']}", {"speaker_id": "s2"})
+        at = f"/meetings/{meeting}/utterances/{first['id']}/join"
+        now = api.call("POST", at, {"next_id": second["id"]})
+        whole = {"end_ms": 4000, "text": "先補文件好我來寫。下週三交。", "origin": "user"}
+        assert now["utterances"] == [{**first, **whole}]
+        assert api.detail(meeting)["transcript"] == now
+
+
+def test_asking_twice_joins_once(tmp_path: Path) -> None:
+    three = {Track.MIX: [(0, 1000, "一。"), (2500, 3000, "二。"), (4500, 5000, "三。")]}
+    with running(tmp_path / "data", FakeEngines(said=three)) as api:
+        meeting = api.imported(tmp_path, ms=6000)
+        api.process(meeting)
+        first, second, _ = utterances(api, meeting)
+        at = f"/meetings/{meeting}/utterances/{first['id']}/join"
+        api.call("POST", at, {"next_id": second["id"]})
+        once = api.detail(meeting)
+        api.call("POST", at, {"next_id": second["id"]})
+        assert api.detail(meeting) == once
+        assert [text for _, text in api.lines(meeting)] == ["一。二。", "三。"]
+
+
+def test_only_the_next_line_can_be_joined(tmp_path: Path) -> None:
+    three = {Track.MIX: [(0, 1000, "一。"), (2500, 3000, "二。"), (4500, 5000, "三。")]}
+    with running(tmp_path / "data", FakeEngines(said=three)) as api:
+        meeting = api.imported(tmp_path, ms=6000)
+        api.process(meeting)
+        before = api.detail(meeting)
+        first, second, third = (u["id"] for u in before["transcript"]["utterances"])
+        at = f"/meetings/{meeting}/utterances"
+        for line, other in [(first, third), (second, first), (first, first)]:
+            refused = api.error("POST", f"{at}/{line}/join", {"next_id": other})
+            assert refused == (409, "not_next_line")
+        gone = api.error("POST", f"{at}/gone/join", {"next_id": first})
+        assert gone == (404, "utterance_not_found")
+        assert api.detail(meeting) == before
+
+
+@pytest.mark.parametrize(
+    ("text", "at"),
+    [
+        ("先補文件好我來寫。", 4),
+        ("好 我來寫", 1),
+        ("好 我來寫", 2),
+        ("OK let us ship it", 2),
+        ("OK let us ship it", 3),
+        ("Kubernetes 的部分", 4),
+        ("預算是 2026 年的", 6),
+        ("𠮷野家好", 2),
+    ],
+)
+def test_joining_the_halves_of_a_cut_takes_the_cut_back(tmp_path: Path, text: str, at: int) -> None:
+    with running(tmp_path / "data", FakeEngines(said={Track.MIX: [(120, 2001, text)]})) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        before = api.detail(meeting)
+        (line,) = before["transcript"]["utterances"]
+        lines = f"/meetings/{meeting}/utterances/{line['id']}"
+        api.call("POST", f"{lines}/split", {"at": at, "new_id": "half"})
+        assert len(utterances(api, meeting)) == 2
+        api.call("POST", f"{lines}/join", {"next_id": "half"})
+        before["transcript"]["utterances"] = [{**line, "origin": "user"}]
+        assert api.detail(meeting) == before
+
+
+def test_cuts_of_cuts_are_taken_back_in_any_order() -> None:
+    text = "OK let us ship 這一版 before 2026 ends"
+    chance = random.Random(7)
+    for _ in range(300):
+        start = chance.randrange(5000)
+        whole = said("u", start, start + chance.randrange(1500, 30_000), text)
+        now = transcript(whole)
+        for new_id in ("h1", "h2", "h3"):
+            line = chance.choice(now.utterances)
+            if len(line.text) > 1 and line.text[0].isalnum() and line.text[-1].isalnum():
+                at = chance.randrange(1, len(line.text))
+                now = edits.split_utterance(now, line.id, at, new_id)
+        while len(now.utterances) > 1:
+            i = chance.randrange(len(now.utterances) - 1)
+            now = edits.join_utterances(now, now.utterances[i].id, now.utterances[i + 1].id)
+        assert now == transcript(replace(whole, origin=Origin.USER))
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "whole"),
+    [
+        ("我們先", "看預算。", "我們先看預算。"),
+        ("let us", "ship it", "let us ship it"),
+        ("Done.", "Next one", "Done. Next one"),
+        ("我們用", "Kubernetes", "我們用Kubernetes"),
+        ("用 API", "來接", "用 API來接"),
+    ],
+)
+def test_how_the_words_of_two_lines_are_put_together(before: str, after: str, whole: str) -> None:
+    two = transcript(said("a", 0, 900, before), said("b", 1000, 2000, after))
+    assert edits.join_utterances(two, "a", "b").utterances == (
+        said("a", 0, 2000, whole, origin=Origin.USER),
+    )
+
+
+def test_halves_that_got_new_words_are_put_together_as_words() -> None:
+    cut = edits.split_utterance(transcript(said("a", 0, 2000, "先補好")), "a", 2, "b")
+    cut = edits.edit_utterance(cut, "a", text="let us")
+    cut = edits.edit_utterance(cut, "b", text="ship it")
+    assert edits.join_utterances(cut, "a", "b").utterances[0].text == "let us ship it"
+
+
+def test_a_line_that_ends_inside_the_one_before_does_not_shorten_it() -> None:
+    two = transcript(said("a", 0, 3000, "我先說"), said("b", 1000, 2000, "好"))
+    (whole,) = edits.join_utterances(two, "a", "b").utterances
+    assert (whole.start_ms, whole.end_ms) == (0, 3000)
+
+
+def test_a_cut_is_taken_back_across_a_word_of_the_other_side(tmp_path: Path) -> None:
+    engines = FakeEngines(
+        said={Track.MIC: [(0, 4000, "我先說完換你說。")], Track.SYSTEM: [(1000, 1500, "嗯。")]},
+        voices=[(1000, 1500, "A")],
+    )
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.recorded(tone(4000), tone(4000))
+        api.process(meeting)
+        mine, theirs = utterances(api, meeting)
+        at = f"/meetings/{meeting}/utterances/{mine['id']}"
+        api.call("POST", f"{at}/split", {"at": 4, "new_id": "half"})
+        other_side = api.error("POST", f"{at}/join", {"next_id": theirs["id"]})
+        assert other_side == (409, "not_next_line")
+        now = api.call("POST", f"{at}/join", {"next_id": "half"})
+        assert now["utterances"] == [{**mine, "origin": "user"}, theirs]
+
+
+def test_what_pointed_at_the_line_that_is_gone_points_at_the_kept_one(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        first, last = (u["id"] for u in utterances(api, meeting))
+        minutes = api.detail(meeting)["minutes"]
+        note = {"id": "n", "text": "文件", "evidence": [first, last], "origin": "user"}
+        action = {"owner": None, "owner_text": None, "due": None, "status": "open"}
+        minutes["open_questions"] = [note, {**note, "id": "q2", "evidence": [last]}]
+        minutes["action_items"] = [{**note, **action}]
+        chapter = {"id": "c", "title": "文件", "start_ms": 0, "end_ms": 4000}
+        minutes["chapters"] = [{**chapter, "points": [note]}]
+        minutes["terms"] = [{"text": "週三", "kind": "日期", "count": 1, "first": last}]
+        api.call("PUT", f"/meetings/{meeting}/minutes", minutes)
+
+        api.call("POST", f"/meetings/{meeting}/utterances/{first}/join", {"next_id": last})
+        now = api.detail(meeting)["minutes"]
+        assert [q["evidence"] for q in now["open_questions"]] == [[first], [first]]
+        assert now["action_items"][0]["evidence"] == [first]
+        assert now["chapters"][0]["points"][0]["evidence"] == [first]
+        assert now["terms"][0]["first"] == first
+        assert now["decisions"][0]["origin"] == "model"
+        assert api.call("PUT", f"/meetings/{meeting}/minutes", now) == now
+
+
+@pytest.mark.parametrize("step", list(Step))
+def test_a_joined_line_survives_a_rerun_from_any_step(tmp_path: Path, step: Step) -> None:
+    engines = FakeEngines(said=TWO_PEOPLE)
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        first, last = (u["id"] for u in utterances(api, meeting))
+        api.call("POST", f"/meetings/{meeting}/utterances/{first}/join", {"next_id": last})
+        whole = utterances(api, meeting)
+        engines.said = {Track.MIX: [(0, 2100, "先補文件，好，我來寫。"), (2100, 4000, "週三交。")]}
+        engines.voices = [(0, 900, "X"), (900, 4000, "Y")]
+        assert api.process(meeting, from_step=step.value)[0] == "done"
+        assert utterances(api, meeting) == whole
+
+
+def test_lines_are_not_joined_while_the_minutes_are_written(tmp_path: Path) -> None:
+    engines = FakeEngines(said=TWO_PEOPLE, block="minutes")
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.imported(tmp_path)
+        job = api.call("POST", f"/meetings/{meeting}/process")["job_id"]
+        assert engines.blocked.wait(10)
+        first, last = (u["id"] for u in utterances(api, meeting))
+        at = f"/meetings/{meeting}/utterances/{first}/join"
+        assert api.error("POST", at, {"next_id": last}) == (409, "meeting_busy")
         engines.release.set()
         assert api.events(job)[-1][0] == "done"
         assert len(utterances(api, meeting)) == 2

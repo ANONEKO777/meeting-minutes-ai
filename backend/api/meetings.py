@@ -77,6 +77,11 @@ class SplitBody(Body):
     new_id: NewId
 
 
+class JoinBody(Body):
+    next_id: str
+    """The line that goes away. Named, so that the same request twice never takes a third line."""
+
+
 async def _raw(request: Request) -> bytes:
     return await request.body()
 
@@ -223,6 +228,21 @@ def router(services: Services) -> APIRouter:
                 cited = edits.cite_both_halves(minutes, utterance_id, body.new_id)
                 store.update_minutes(meeting_id, lambda _: cited)
             return cut
+
+    @routes.post("/{meeting_id}/utterances/{utterance_id}/join")
+    def join(meeting_id: str, utterance_id: str, body: JoinBody) -> Any:
+        store.folder(meeting_id)
+        idle(meeting_id)
+        with store.locked():
+            old = store.transcript(meeting_id)
+            if old is None:
+                raise _no_transcript()
+            whole = edits.join_utterances(old, utterance_id, body.next_id)
+            # The minutes first: evidence never names a line that is gone.
+            if (minutes := store.minutes(meeting_id)) is not None:
+                cited = edits.cite_kept_line(minutes, body.next_id, utterance_id)
+                store.update_minutes(meeting_id, lambda _: cited)
+            return codec.to_json(store.update_transcript(meeting_id, lambda _: whole))
 
     @routes.put("/{meeting_id}/minutes")
     def write_minutes(meeting_id: str, data: Annotated[bytes, Depends(_raw)]) -> Any:

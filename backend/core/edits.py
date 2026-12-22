@@ -3,11 +3,12 @@ the new one."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import TypeVar
 
 from backend.core.errors import AppError
+from backend.core.merge import joined
 from backend.core.model import (
     ActionItem,
     ItemId,
@@ -22,6 +23,9 @@ from backend.core.model import (
 )
 
 Item = TypeVar("Item", Note, ActionItem)
+
+CUT_ROUNDING_MS = 2
+"""How far a cut may be from the share of its halves once other cuts of the line are joined."""
 
 
 def _no_speaker() -> AppError:
@@ -100,6 +104,11 @@ def edit_utterance(
     )
 
 
+def _cut_ms(start_ms: int, end_ms: int, before: str, after: str) -> int:
+    """When `before` ends and `after` begins, by their lengths."""
+    return start_ms + (end_ms - start_ms) * len(before) // len(before + after)
+
+
 def split_utterance(transcript: Transcript, utterance_id: str, at: int, new_id: str) -> Transcript:
     """The line cut after `at` characters. The first half keeps the id, the second takes `new_id`.
     Both are the person's. Asking again with the same `new_id` changes nothing."""
@@ -108,14 +117,16 @@ def split_utterance(transcript: Transcript, utterance_id: str, at: int, new_id: 
         raise _no_utterance()
     if any(u.id == new_id for u in transcript.utterances):
         return transcript
-    halves = line.text[:at].strip(), line.text[at:].strip()
+    # The space at the cut stays with the first half, so that joining the halves gives it back.
+    at += len(line.text[at:]) - len(line.text[at:].lstrip())
+    halves = line.text[:at], line.text[at:]
     if not all(any(char.isalnum() for char in half) for half in halves):
         raise AppError(
             "nothing_to_split",
             "切開的位置前後都要有字。請把游標移到另一個人開始說話的地方。",
             status=422,
         )
-    cut_ms = line.start_ms + (line.end_ms - line.start_ms) * at // len(line.text)
+    cut_ms = _cut_ms(line.start_ms, line.end_ms, *halves)
     first = replace(line, end_ms=cut_ms, text=halves[0], origin=Origin.USER)
     second = replace(first, id=UtteranceId(new_id), start_ms=cut_ms, end_ms=line.end_ms)
     second = replace(second, text=halves[1])
@@ -125,18 +136,54 @@ def split_utterance(transcript: Transcript, utterance_id: str, at: int, new_id: 
     return replace(transcript, utterances=tuple(ordered))
 
 
-def cite_both_halves(minutes: Minutes, first: str, second: str) -> Minutes:
-    """What pointed at the line that was cut points at both halves, because nobody can tell which
-    of them it was about."""
+def join_utterances(transcript: Transcript, utterance_id: str, next_id: str) -> Transcript:
+    """The line together with `next_id`, the next line of its track. The line keeps its id and its
+    speaker, and becomes the person's. Without `next_id` nothing changes: it was joined before."""
+    lines = transcript.utterances
+    first = next((u for u in lines if u.id == utterance_id), None)
+    if first is None:
+        raise _no_utterance()
+    if all(u.id != next_id for u in lines):
+        return transcript
+    # The track, not the list: a word of the other side may stand between the halves of a cut. And
+    # a rerun lets a person's line own its stretch of one track, so it cannot hold words of two.
+    after = (u for u in lines[lines.index(first) + 1 :] if u.track is first.track)
+    second = next(after, None)
+    if second is None or second.id != next_id:
+        raise AppError(
+            "not_next_line",
+            "這兩句不是前後相連的句子，不能合併。請重新打開這場會議再試一次。",
+            status=409,
+        )
+    whole = replace(
+        first,
+        end_ms=max(first.end_ms, second.end_ms),
+        text=_whole_text(first, second),
+        origin=Origin.USER,
+    )
+    left = (whole if u is first else u for u in lines if u is not second)
+    ordered = sorted(left, key=lambda u: (u.start_ms, u.end_ms))
+    return replace(transcript, utterances=tuple(ordered))
 
+
+def _whole_text(first: Utterance, second: Utterance) -> str:
+    """Two halves of a cut give back what was cut, even inside a word."""
+    cut_ms = _cut_ms(first.start_ms, second.end_ms, first.text, second.text)
+    halves = (
+        first.origin is second.origin is Origin.USER
+        and first.end_ms == second.start_ms
+        and abs(first.end_ms - cut_ms) <= CUT_ROUNDING_MS
+    )
+    if halves or first.text[-1:].isspace():
+        return first.text + second.text
+    return joined(first.text, second.text)
+
+
+def _with_evidence(
+    minutes: Minutes, change: Callable[[tuple[UtteranceId, ...]], tuple[UtteranceId, ...]]
+) -> Minutes:
     def cited(items: tuple[Item, ...]) -> tuple[Item, ...]:
-        return tuple(replace(item, evidence=halves(item.evidence)) for item in items)
-
-    def halves(evidence: tuple[UtteranceId, ...]) -> tuple[UtteranceId, ...]:
-        if first not in evidence or second in evidence:
-            return evidence
-        after = evidence.index(UtteranceId(first)) + 1
-        return (*evidence[:after], UtteranceId(second), *evidence[after:])
+        return tuple(replace(item, evidence=change(item.evidence)) for item in items)
 
     return replace(
         minutes,
@@ -145,6 +192,29 @@ def cite_both_halves(minutes: Minutes, first: str, second: str) -> Minutes:
         action_items=cited(minutes.action_items),
         open_questions=cited(minutes.open_questions),
     )
+
+
+def cite_both_halves(minutes: Minutes, first: str, second: str) -> Minutes:
+    """What pointed at the line that was cut points at both halves, because nobody can tell which
+    of them it was about."""
+
+    def halves(evidence: tuple[UtteranceId, ...]) -> tuple[UtteranceId, ...]:
+        if first not in evidence or second in evidence:
+            return evidence
+        after = evidence.index(UtteranceId(first)) + 1
+        return (*evidence[:after], UtteranceId(second), *evidence[after:])
+
+    return _with_evidence(minutes, halves)
+
+
+def cite_kept_line(minutes: Minutes, gone: str, kept: str) -> Minutes:
+    """What pointed at the line that is gone points at the kept one, once."""
+
+    def line(id: UtteranceId) -> UtteranceId:
+        return UtteranceId(kept) if id == gone else id
+
+    moved = _with_evidence(minutes, lambda evidence: tuple(dict.fromkeys(map(line, evidence))))
+    return replace(moved, terms=tuple(replace(t, first=line(t.first)) for t in moved.terms))
 
 
 def _marked(new: tuple[Item, ...], old: Mapping[ItemId, Note | ActionItem]) -> tuple[Item, ...]:
