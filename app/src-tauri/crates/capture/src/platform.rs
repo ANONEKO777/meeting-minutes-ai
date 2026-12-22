@@ -10,7 +10,7 @@
 //! | --- | --- | --- | --- |
 //! | who pushes | a thread that polls WASAPI | an IOProc on a dispatch queue, or the ScreenCaptureKit output queue | the PipeWire loop or PulseAudio mainloop thread |
 //! | `Packet::time` | `pu64QPCPosition` | `mHostTime`, or the sample buffer's presentation time | `pw_time.now` less its delay, or arrival less the stream's latency |
-//! | app id | process id | bundle id | node id |
+//! | app id | process id | path of the app | node id |
 //!
 //! `Feed::push` allocates, so call it from a normal thread and not from a real-time callback.
 

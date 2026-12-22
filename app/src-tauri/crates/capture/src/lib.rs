@@ -28,16 +28,15 @@ mod error;
 mod files;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod mono;
-#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 mod platform;
 mod recorder;
 mod resample;
 mod session;
 mod supervise;
-#[cfg(not(any(windows, target_os = "linux")))]
-mod unsupported;
 #[cfg(windows)]
 mod windows;
 
@@ -50,9 +49,9 @@ pub use session::{Config, Event, Levels, Session, Summary, SystemSource};
 
 #[cfg(target_os = "linux")]
 use linux::Current;
+#[cfg(target_os = "macos")]
+use macos::Current;
 use platform::Platform;
-#[cfg(not(any(windows, target_os = "linux")))]
-use unsupported::Current;
 #[cfg(windows)]
 use windows::Current;
 
@@ -111,7 +110,7 @@ pub struct Device {
 /// A running app that plays sound or has played some.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct App {
-    /// Only valid while the app runs: a process id, a bundle id or a node id.
+    /// Only valid while the app runs: a process id, the path of an app or a node id.
     pub id: String,
     pub name: String,
     pub playing: bool,

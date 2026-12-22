@@ -150,7 +150,7 @@ function Prepare({ busy }: { readonly busy: boolean }) {
             )}
             {outputs.length > 0 && <div className="choice-head">錄整台電腦的聲音</div>}
             {outputs.map((o) => choice(o, o.name, "音樂和通知聲也會錄進去"))}
-            {access.output_access === "unsupported" && access.app_access === "unsupported" && <p className="hint">這台電腦的系統不能錄電腦播放的聲音，只能錄麥克風。</p>}
+            {access.output_access === "unsupported" && access.app_access === "unsupported" && <p className="hint">這台電腦的系統不能錄電腦播放的聲音，只能錄麥克風。{OS === "macos" && "更新到 macOS 14.2 以上就可以。"}</p>}
             <div className="choice-head">現場會議</div>
             {choice(null, "不錄電腦的聲音")}
           </fieldset>

@@ -60,7 +60,7 @@ impl Capture for StandIn {
         let (end, ended) = channel();
         let thread = std::thread::spawn(move || {
             let mut ms = 0;
-            let mut heard = sound.chunks_exact(STEP.len());
+            let mut heard = sound.as_chunks::<{ STEP.len() }>().0.iter();
             while ended.recv_timeout(Duration::from_millis(STEP_MS))
                 == Err(RecvTimeoutError::Timeout)
             {
@@ -70,8 +70,10 @@ impl Capture for StandIn {
                 }
                 ms += STEP_MS;
                 let level = step
-                    .chunks_exact(2)
-                    .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs())
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|sample| i16::from_le_bytes(*sample).unsigned_abs())
                     .max()
                     .map_or(0.0, |peak| f32::from(peak) / 32768.0);
                 tell(News::Levels(Levels {
