@@ -79,9 +79,9 @@ class Player:
             shutil.copy("/usr/bin/pacat", program)
         file = WORK / f"{app}-{time.monotonic_ns()}.f32"
         np.repeat(sound.astype("<f4"), 2).tofile(file)
-
         flags = "--playback --raw --format=float32le --rate=48000 --channels=2 --latency-msec=60"
         self.process = subprocess.Popen([program, *flags.split(), f"--device={device}", file])
+        self.started = time.monotonic()
 
     def stop(self) -> None:
         self.process.kill()
@@ -261,25 +261,25 @@ def gaps() -> None:
 
 
 def app_restarts() -> None:
-    player = Player("alpha", tone(440, 0.4))
+    player = Player("alpha", tone(440, 0.4, 20))
     time.sleep(1.5)
     recording = Recording("none", "app:alpha", 12)
     recording.wait_until(2)
     player.stop()
-    recording.wait_until(3)
-    player = Player("alpha", tone(440, 0.4))
-    recording.wait_until(4.5)
-    player.stop()
-    recording.wait_until(9)
-    player = Player("alpha", tone(440, 0.4))
+    started = []
+    for begin, end in ((3, 4.5), (9, 12)):
+        recording.wait_until(begin)
+        player = Player("alpha", tone(440, 0.4, 20))
+        started.append(player.started - recording.started)
+        recording.wait_until(end)
+        player.stop()
     _, system = recording.finish()
-    player.stop()
     found = heard(system)
     print(f"      sound from and to: {found}")
     events = recording.events()
-    starts = [start for start, _ in found]
-    expect("starts near 0, 3 and 9 s", starts, len(starts) == 3 and 3 < starts[1] < 3.7)
-    expect("the last start", starts[-1], 9 < starts[-1] < 9.8)
+    expect("the app is heard three times", len(found), len(found) == 3)
+    late = [round(start - begin, 2) for (start, _), begin in zip(found[1:], started, strict=True)]
+    expect("s from the app's start to its sound", late, all(0 <= x < 0.7 for x in late))
     expect("only the long absence is reported", len(events), sum("中斷" in e for e in events) == 1)
 
 
