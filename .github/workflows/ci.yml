@@ -62,6 +62,14 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.8.3"
+      # Only for the tests. The app brings its own (tools.yml).
+      - name: FFmpeg
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg ;;
+            macOS) brew install --quiet ffmpeg ;;
+            Windows) choco install ffmpeg --yes --no-progress ;;
+          esac
       - id: install
         run: uv sync --locked
       - name: ruff check
