@@ -1,18 +1,24 @@
 """How long after the end of a sentence its final caption arrives, on the real path.
 
     python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.live.measure_live \
-        <models-cache> <clips folder> <empty work folder>
+        <models-cache> <clips folder> <empty work folder> [<near-field folder> <session>]
+
+With the last two it plays two minutes of a real AliMeeting session instead of the clips: the
+headset of one speaker is `mic`, the others mixed are `system`. What was said then is in the work
+of `measure_live.py` only, so keep its output out of git.
 
 It starts a backend, and appends clips to `mic.pcm` and `system.pcm` of one meeting in steps of
 100 ms at the speed they are spoken, both tracks at once. It reads the captions as the window
-would. A delay runs from the moment the last loud sample of a clip was spoken to the arrival of
-the last final caption that overlaps the clip. Then it stops the session, starts another and kills
+would. A delay runs from the moment the last loud sample of a clip was spoken, or from the end a
+person marked for a sentence of a real meeting, to the arrival of the last final caption that
+overlaps it. Then it stops the session, starts another and kills
 the backend, and looks for speech programs and GPU memory that stayed."""
 
 from __future__ import annotations
 
 import http.client
 import json
+import re
 import socket
 import statistics
 import subprocess
@@ -26,11 +32,14 @@ from typing import Any
 import numpy as np
 
 from backend.live.audio import SAMPLE_RATE, SAMPLES_PER_MS, Samples
+from backend.live.segmenter import Rules
 from tests.live.bench_engines import gpu_used_mb, read_wav, wrong_share
 
 STEP_MS = 100
 ROUNDS = 2
 GAP_MS = 900
+MEETING_FROM_MS = 600_000
+MEETING_MS = 120_000
 
 
 @dataclass
@@ -73,7 +82,9 @@ def loud_part(samples: Samples) -> Samples:
     return samples[loud[0] : loud[-1] + 1]
 
 
-def timeline(track: str, names: list[str], clips: Path, lines: dict[str, str]) -> Any:
+def timeline(
+    track: str, names: list[str], clips: Path, lines: dict[str, str]
+) -> tuple[Samples, list[Said]]:
     """One track, and what is said on it when."""
     parts: list[Samples] = [np.zeros(GAP_MS * SAMPLES_PER_MS, dtype=np.int16)]
     said: list[Said] = []
@@ -85,6 +96,30 @@ def timeline(track: str, names: list[str], clips: Path, lines: dict[str, str]) -
         said.append(Said(track, name, at, at + length, lines[name]))
         at += length + GAP_MS
     return np.concatenate(parts), said
+
+
+def real_meeting(near: Path, session: str) -> tuple[Samples, list[Said], Samples, list[Said]]:
+    """The two minutes from `MEETING_FROM_MS` of one session."""
+    begin, end = MEETING_FROM_MS, MEETING_FROM_MS + MEETING_MS
+    sounds: list[Samples] = []
+    said: list[list[Said]] = []
+    interval = re.compile(r'xmin = ([\d.]+)\s+xmax = ([\d.]+)\s+text = "([^"]*)"')
+    for path in sorted((near / "audio_dir").glob(f"{session}_N_*.wav")):
+        track = "system" if sounds else "mic"
+        sounds.append(read_wav(path)[begin * SAMPLES_PER_MS : end * SAMPLES_PER_MS])
+        grid = (near / "textgrid_dir" / f"{path.stem}.TextGrid").read_text("utf-8")
+        marks = [(float(a) * 1000, float(b) * 1000, text) for a, b, text in interval.findall(grid)]
+        said.append(
+            [
+                Said(track, path.stem[-4:], int(a) - begin, int(b) - begin, text)
+                for a, b, text in marks
+                if text and a >= begin and b <= end
+            ]
+        )
+    others = np.sum([sound.astype(np.int32) for sound in sounds[1:]], axis=0)
+    system = np.clip(others, -32768, 32767).astype(np.int16)
+    rest = [one for others_said in said[1:] for one in others_said]
+    return sounds[0], said[0], system, sorted(rest, key=lambda one: one.start_ms)
 
 
 def speech_programs() -> list[int]:
@@ -143,8 +178,11 @@ def main() -> None:
         str(cache / "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf"),
         str(cache / "models/silero-vad-onnx-v6.2.3/silero_vad.onnx"),
     ]
-    mic, mic_said = timeline("mic", names * ROUNDS, clips, lines)
-    system, system_said = timeline("system", names[::-1] * ROUNDS, clips, lines)
+    if len(sys.argv) > 4:
+        mic, mic_said, system, system_said = real_meeting(Path(sys.argv[4]), sys.argv[5])
+    else:
+        mic, mic_said = timeline("mic", names * ROUNDS, clips, lines)
+        system, system_said = timeline("system", names[::-1] * ROUNDS, clips, lines)
     before = gpu_used_mb()
     backend, port = start_backend(arguments)
     print(f"start took {post(port, '/api/live/m1/start'):.1f} s", flush=True)
@@ -180,10 +218,24 @@ def main() -> None:
     print(f"killed the backend while {running} ran: programs {speech_programs()} are left")
 
 
+def last_end(ends: list[Heard]) -> int:
+    return max(h.caption["end_ms"] for h in ends)
+
+
+def summary(delays: list[float]) -> str:
+    ordered = sorted(delays)
+    return (
+        f"n={len(ordered)}, p50 {statistics.median(ordered):.2f} s,"
+        f" p90 {ordered[int(len(ordered) * 0.9)]:.2f} s,"
+        f" range {ordered[0]:.2f} to {ordered[-1]:.2f} s"
+    )
+
+
 def report(said: list[Said], reader: Reader, began: float, seconds: float) -> None:
     finals = [h for h in reader.heard if h.caption["final"]]
     partials = len(reader.heard) - len(finals)
     delays: list[float] = []
+    whole: list[float] = []
     first_words: list[float] = []
     wrong: list[float] = []
     for one in said:
@@ -199,16 +251,25 @@ def report(said: list[Said], reader: Reader, began: float, seconds: float) -> No
             print(f"MISSING {one.track} {one.name}")
             continue
         delays.append(ends[-1].at - began - one.end_ms / 1000)
+        # The first caption, partial or final, that reaches the end of the sentence.
+        full = next(h for h in mine if h.caption["end_ms"] >= min(one.end_ms, last_end(ends)) - 200)
+        whole.append(full.at - began - one.end_ms / 1000)
         first_words.append(mine[0].at - began - one.start_ms / 1000)
         text = "".join(h.caption["text"] for h in ends)
         wrong.append(wrong_share(text, one.text))
         print(f"  {one.track:6} {one.name:4} {delays[-1]:.2f} s wrong {wrong[-1]:.0%} {text}")
-    delays.sort()
-    print(
-        f"end of sentence to final caption: n={len(delays)} of {len(said)},"
-        f" p50 {statistics.median(delays):.2f} s, p90 {delays[int(len(delays) * 0.9)]:.2f} s,"
-        f" range {delays[0]:.2f} to {delays[-1]:.2f} s"
-    )
+    heard_ends = [h.at - began - (h.caption["end_ms"] - Rules().pad_ms) / 1000 for h in finals]
+    print(f"end of sentence to its final caption: {summary(delays)}, of {len(said)} sentences")
+    print(f"end of sentence to a caption that has all of it: {summary(whole)}")
+    print(f"end of a stretch of speech to its final caption: {summary(heard_ends)}")
+    for track in ("mic", "system"):
+        heard = "".join(
+            h.caption["text"]
+            for h in sorted(finals, key=lambda h: h.caption["start_ms"])
+            if h.caption["track"] == track
+        )
+        spoken = "".join(one.text for one in said if one.track == track)
+        print(f"{track}: wrong characters over the whole track {wrong_share(heard, spoken):.1%}")
     print(
         f"first words after {statistics.median(first_words):.2f} s (p50),"
         f" wrong characters {statistics.mean(wrong):.1%}, {len(finals)} finals,"
