@@ -9,9 +9,11 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+SCRATCH = os.environ["TMP" if sys.platform == "win32" else "CRISPASR_SCRATCH_DIR"]
+"""Where the real server writes each piece on this system."""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -24,11 +26,11 @@ class Handler(BaseHTTPRequestHandler):
             self._answer(401, {"error": "invalid or missing API key"})
             return
         sound = body[body.index(b"RIFF") :]
-        (Path(tempfile.gettempdir()) / "piece.wav").write_bytes(sound)
+        (Path(SCRATCH) / "piece.wav").write_bytes(sound)
         if sound[44:46] == b"\xff\x7f":
             os._exit(3)
         model = Path(sys.argv[sys.argv.index("-m") + 1])
-        self._answer(200, {"text": f" {model.read_text('utf-8')} {tempfile.gettempdir()}"})
+        self._answer(200, {"text": f" {model.read_text('utf-8')} {SCRATCH}"})
 
     def _answer(self, status: int, content: dict[str, str]) -> None:
         data = json.dumps(content).encode()
