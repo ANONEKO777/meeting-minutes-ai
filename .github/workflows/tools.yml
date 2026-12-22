@@ -61,6 +61,8 @@ jobs:
             os: macos-15
     env:
       TARGET: ${{ matrix.target }}
+      # ggml passes over a Vulkan device that is really the processor, unless it is named.
+      GGML_VK_VISIBLE_DEVICES: "0"
     steps:
       - *checkout
       - &uv
