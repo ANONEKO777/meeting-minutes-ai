@@ -442,7 +442,8 @@ mod tests {
 
         fake.0.unplugged.store(true, Ordering::SeqCst);
         wait_for(&session, &Event::Lost { track: Track::Mic });
-        thread::sleep(Duration::from_millis(700));
+        // The recorder writes the last of the sound about 600 ms after it ended.
+        thread::sleep(Duration::from_millis(1200));
         assert_eq!(session.levels().mic, 0.0);
         fake.0.unplugged.store(false, Ordering::SeqCst);
         wait_for(&session, &connected());
@@ -456,7 +457,7 @@ mod tests {
         assert_eq!(mic.len(), samples(folder.path(), Track::System).len());
         assert_eq!(mic.len() as u64 / 16, summary.duration_ms);
         let silence = mic.iter().filter(|x| **x == 0).count() / 16;
-        assert!((700..1700).contains(&silence), "{silence} ms");
+        assert!((1200..2400).contains(&silence), "{silence} ms");
         assert!(mic[mic.len() - 3200] > 16_000);
     }
 
