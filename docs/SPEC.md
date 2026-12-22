@@ -137,8 +137,10 @@ class MinutesWriter(Protocol):
 | `backend_info` | `{port, token}` |
 | `pick_audio_file` | 路徑或 null |
 | `save_file_as` | `{suggested_name, bytes}` 寫到使用者選的位置 |
-| `list_capture_sources` | `{microphones:[{id,name}], outputs:[{id,name}], apps:[{pid,name}]}` |
-| `start_capture` | `{folder, microphone: id｜null, system: {kind:"output",id}｜{kind:"app",pid}｜null}` |
+| `list_capture_sources` | `{microphone_access, output_access, app_access, microphones:[{id,name}], outputs:[{id,name}], apps:[{id,name,playing}]}`。`*_access` 是 `granted`、`permission_needed`、`permission_refused`、`unsupported` 其中之一。id 都是字串 |
+| `start_capture` | `{folder, microphone: id｜null, system: {kind:"output"｜"app", id}｜null}` |
 | `stop_capture` | `{duration_ms, dropped_ms}` |
 | `capture_levels` 事件 | `{mic, system}`，0 到 1，每 100 毫秒 |
+| `capture_notice` 事件 | 錄音繼續，但使用者該知道的事：`{kind:"lost",track}`、`{kind:"connected",track,name}`、`{kind:"interrupted",ms}` |
+| `capture_failed` 事件 | 錄音無法繼續，例如磁碟已滿。資料是錯誤的 `{code,message}`，已寫入的部分會保留 |
 | `update_check`、`update_install` | 沿用字幕專案 |

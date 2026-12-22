@@ -3,8 +3,9 @@
     python scripts/model_slot.py --need-gb 3 -- <program> <arguments>
 
 `--slot model` (the default) is for anything that loads a model, `--slot build` for release builds.
-It waits for the slot, then for `--need-gb` of memory above the 8 GB that stay free, and stops the
-program when free memory has been under 8 GB for 10 seconds. Standard library only, Windows only.
+It waits until the slot is free and `--need-gb` of memory are left above the 8 GB that stay free,
+and stops the program when free memory has been under 8 GB for 10 seconds. Standard library only,
+Windows only.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import IO
 
 KEEP_FREE_GB = 8.0
 LOW_FOR_S = 10.0
@@ -39,6 +41,20 @@ def available_gb() -> float:
     return state.available / 2**30
 
 
+def _take(lock: IO[bytes]) -> bool:
+    lock.seek(0)
+    try:
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        return False
+    return True
+
+
+def _give_back(lock: IO[bytes]) -> None:
+    lock.seek(0)
+    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--slot", choices=("model", "build"), default="model")
@@ -53,19 +69,16 @@ def main() -> int:
     LOCKS.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + options.wait_s
     with open(LOCKS / f"{options.slot}.lock", "a+b") as lock:
+        # Memory first: one that waits for memory must not keep the slot from a smaller one.
         while True:
-            try:
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    print("model_slot: gave up waiting for the slot", file=sys.stderr)
-                    return 75
-                time.sleep(1)
-        while available_gb() < KEEP_FREE_GB + options.need_gb:
+            enough = available_gb() >= KEEP_FREE_GB + options.need_gb
+            if enough and _take(lock):
+                if available_gb() >= KEEP_FREE_GB + options.need_gb:
+                    break
+                _give_back(lock)
             if time.monotonic() > deadline:
-                print(f"model_slot: only {available_gb():.1f} GB free", file=sys.stderr)
+                why = "the slot is taken" if enough else f"only {available_gb():.1f} GB free"
+                print(f"model_slot: gave up, {why}", file=sys.stderr)
                 return 75
             time.sleep(1)
         child = subprocess.Popen(command)
