@@ -1,7 +1,7 @@
 """Two ways to put speakers on recognised text, scored with cpCER.
 
-python scripts/model_slot.py --need-gb 3 -- <python> merge.py recognise CORPUS ID...
-python merge.py score CORPUS ID...
+python scripts/model_slot.py --need-gb 0.7 -- <python> merge.py recognise whisper CORPUS ID...
+python merge.py score whisper CORPUS ID...
 
 (a) `words`: recognise what the VAD found, then give each word a speaker by time.
 (b) `turns`: cut at the diarizer's turns first, then recognise each cut.
@@ -59,16 +59,16 @@ def turns_of(meeting: Meeting, source: str) -> list[Turn]:
     return meeting.turns if source == "true" else nemotron(meeting, None, SETTINGS)
 
 
-def words_path(meeting: Meeting, cut: str) -> Path:
-    return WORK / "diar" / "words" / meeting.corpus / f"{meeting.id}.{cut}.json"
+def words_path(engine: str, meeting: Meeting, cut: str) -> Path:
+    return WORK / "diar" / "words" / engine / meeting.corpus / f"{meeting.id}.{cut}.json"
 
 
-def recognise_next(meetings: Sequence[Meeting]) -> int:
+def recognise_next(engine: str, meetings: Sequence[Meeting]) -> int:
     """One missing recognition, so the model slot is held for minutes only. 3 when it did one."""
     for meeting in meetings:
         audio = read_wav(meeting.wav)
         for cut in ("vad", *(f"turns-{s}" for s in SOURCES)):
-            target = words_path(meeting, cut)
+            target = words_path(engine, meeting, cut)
             if target.exists():
                 continue
             if cut == "vad":
@@ -76,7 +76,7 @@ def recognise_next(meetings: Sequence[Meeting]) -> int:
             else:
                 cuts = turn_cuts(turns_of(meeting, cut.removeprefix("turns-")))
             started = time.perf_counter()
-            words = recognise(audio, [(a, b) for a, b, _ in cuts])
+            words = recognise(engine, audio, [(a, b) for a, b, _ in cuts])
             seconds = time.perf_counter() - started
             spoken = [Spoken(w.start, w.end, w.text, w.piece, cuts[w.piece][2]) for w in words]
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -96,8 +96,8 @@ def recognise_next(meetings: Sequence[Meeting]) -> int:
     return 0
 
 
-def load_words(meeting: Meeting, cut: str) -> list[Spoken]:
-    raw = json.loads(words_path(meeting, cut).read_text(encoding="utf-8"))
+def load_words(engine: str, meeting: Meeting, cut: str) -> list[Spoken]:
+    raw = json.loads(words_path(engine, meeting, cut).read_text(encoding="utf-8"))
     return [Spoken(**word) for word in raw["words"]]
 
 
@@ -234,7 +234,7 @@ def corrections(
     return todo
 
 
-def score(meetings: Sequence[Meeting]) -> None:
+def score(engine: str, meetings: Sequence[Meeting]) -> None:
     edits: Counter[str] = Counter()
     todo: dict[str, Counter[str]] = defaultdict(Counter)
     length = 0
@@ -247,12 +247,14 @@ def score(meetings: Sequence[Meeting]) -> None:
         for source in SOURCES:
             turns = turns_of(meeting, source)
             _, mapping = score_der(meeting.turns, turns, meeting.duration, collar=0, overlap=True)
-            split = attributed(load_words(meeting, "vad"), turns)
+            split = attributed(load_words(engine, meeting, "vad"), turns)
             ways = {
                 "a phrase": by_phrase(split),
                 "a word": split,
                 "a word, smoothed": smoothed(split),
-                "b turns": sorted(load_words(meeting, f"turns-{source}"), key=lambda w: w.start),
+                "b turns": sorted(
+                    load_words(engine, meeting, f"turns-{source}"), key=lambda w: w.start
+                ),
             }
             for way, words in ways.items():
                 hyps: dict[str, str] = defaultdict(str)
@@ -283,13 +285,14 @@ def score(meetings: Sequence[Meeting]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=("recognise", "score"))
+    parser.add_argument("engine", choices=("whisper", "qwen"))
     parser.add_argument("corpus")
     parser.add_argument("ids", nargs="+")
     options = parser.parse_args()
     meetings = [m for m in load_meetings(options.corpus) if m.id in options.ids]
     if options.step == "recognise":
-        return recognise_next(meetings)
-    score(meetings)
+        return recognise_next(options.engine, meetings)
+    score(options.engine, meetings)
     return 0
 
 

@@ -12,7 +12,8 @@ Writes `<work>/diar/meetings/<corpus>/<id>.wav` and `.json`:
 - `ali-system`, `ali-system-gated`: the same without the first speaker, whose headset is the
   microphone track, kept as `ali-mic` and `ali-mic-gated`.
 - `joined`: recordings over an hour. One six-person meeting played two and three times, so every
-  voice has to be known again, and a four-person and a two-person headset mix after each other.
+  voice has to be known again; three sessions of the same six people and of the same five people;
+  and a four-person and a two-person headset mix after each other.
 - `aishell4-cut`: 8 minutes of two meetings from each of the five rooms, for the voice models that
   are too slow to run on whole meetings. The first stretch where the most people say 10 s or more.
 """
@@ -126,6 +127,8 @@ def joined() -> None:
     near = {m.id: m for m in load_meetings("ali-near")}
     join("room6-twice", [rooms["L_R003S01C02"]] * 2)
     join("room6-thrice", [rooms["L_R003S01C02"]] * 3)
+    join("room6-sessions", [rooms[f"L_R003S0{i}C02"] for i in (1, 2, 3)])
+    join("room5-sessions", [rooms[f"S_R003S0{i}C01"] for i in (1, 2, 3)])
     join("headset-4-then-2", [near["R8003_M8001"], near["R8009_M8018"]])
 
 
