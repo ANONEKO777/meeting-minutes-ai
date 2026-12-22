@@ -18,11 +18,17 @@ log = logging.getLogger(__name__)
 R = TypeVar("R")
 
 NOTES_TOKENS = 1800
-MATTERS_TOKENS = 2200
+MATTERS_TOKENS = 2600
+THINK_TOKENS = 2500
 _AGREED = "拍板"
 _TAKEN = ("本人答應", "主持人指派")
 _TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
 _LONGEST_TERM = 24
+_QUOTED = 0.6
+"""The share of a quote's character pairs that its line must hold. Not all of them, because the
+model corrects a misheard word as it copies."""
+_REACH = 6
+"""How many lines from its quote an item may point at."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,27 +82,32 @@ _SYSTEM = """你是細心的會議紀錄員，使用台灣的繁體中文和台�
 _NOTES_TASK = """任務：整理這一段談了什麼。
 
 topics：依時間順序列出主題，每個主題有 12 個字以內的標題，和 1 到 4 個重點。
-重點直接寫內容，要有具體的事實、數字和理由，把來回的問答合成一句。
+重點直接寫內容，要有具體的事實、數字和理由，把來回的問答合成一句。數字照抄逐字稿的寫法。
 不要寫成「某某詢問」「某某表示」。寒暄和玩笑不要寫。
 
 open_questions：談到了，但到這一段結束都沒有答案的事，例如「再想想」「下次再談」「問過才決定」。
+quote 照抄說之後再決定的那一句話。
 已經有結論的不要寫，已經有人回答的問題也不要寫。
 
 terms：專有名詞，例如人名、公司、產品、技術名詞，照抄逐字稿的寫法。一般的詞不要寫。"""
 
 _MATTERS_TASK = """任務：找出這一段的決議和待辦。
 
-decisions：大家對「怎麼做」的結論，例如選哪一個、日期、金額、做或不做。
-派工作給某人不是決議，要寫在 action_items。一項只寫一件事。
-先在 outcome 寫這件事最後的結果是什麼、是誰拍板的，再選 status：
+decisions：大家對「怎麼做」的結論，例如選哪一個、日期、金額、做或不做、保留或取消。
+一項只寫一件事。照這個順序寫：
+quote 照抄拍板的那一句話，evidence 寫那句話和相關發言的行號，outcome 寫最後的結果，再選 status：
 - 「拍板」：有人做了結論，後面也沒有改掉。
 - 「還沒決定」：只是提議，或說之後再決定。
 - 「被否決」：提出後被拒絕。
 - 「後來改掉」：先說好，後面又改了。改成的新結論要另外寫一項「拍板」。
-text 用一句話寫最後的結論，讓沒參加的人看得懂，包含對象、數字和日期。
+- 「只是派工作」：內容是某人要去做某件事。這種要寫在 action_items。
+- 「只是報告」：說明現況、數字或目標，沒有做選擇。
+text 用一句話寫最後的結論，讓沒參加的人看得懂，包含對象、數字和日期，數字照抄。
 
 action_items：會後要有人去做的事。一個人做一件事就是一項，一段裡常常有好幾項，不要漏掉。
-先在 outcome 寫被點名的人怎麼回答、最後是誰要做，再選 status：
+照這個順序寫：
+quote 照抄答應或指派的那一句話，evidence 寫那句話和相關發言的行號，
+outcome 寫被點名的人怎麼回答、最後是誰要做，再選 status：
 - 「本人答應」：負責的人自己說要做，或被點名後說好。
 - 「主持人指派」：指派給某人，那個人沒有拒絕，或不在場。
 - 「推掉」：被問的人說沒辦法、沒空。如果改由別人做，別人要另外寫一項。
@@ -107,7 +118,9 @@ owner 寫真正要去做這件事的人的名字，不能寫「我」或「你�
 due 照抄逐字稿裡說的期限，例如「下週三」，一個字都不能改，也不能換算成日期。沒有說就寫 null。
 text 用一句話寫要做什麼，不用寫人名和期限。
 
-withdrawn：這一段明白取消了「更早之前」決定或指派的事，寫出被取消的是什麼。沒有就留空。"""
+withdrawn：這一段明白取消了「更早之前」決定或指派的事。
+quote 照抄取消的那句話，text 寫被取消的是什麼。
+沒有就留空。"""
 
 
 def _object(**fields: Any) -> dict[str, Any]:
@@ -135,22 +148,31 @@ def _evidence(count: int) -> dict[str, Any]:
 def _notes_schema(count: int) -> dict[str, Any]:
     evidence = _evidence(count)
     return _object(
-        topics=_rows(8, title=_TEXT, points=_rows(5, evidence=evidence, text=_TEXT)),
-        open_questions=_rows(8, evidence=evidence, text=_TEXT),
+        topics=_rows(8, title=_TEXT, points=_rows(5, text=_TEXT, evidence=evidence)),
+        open_questions=_rows(8, quote=_TEXT, evidence=evidence, text=_TEXT),
         terms=_rows(15, text=_TEXT, kind={"enum": list(_TERM_KINDS)}),
     )
 
 
 def _matters_schema(count: int) -> dict[str, Any]:
     evidence = _evidence(count)
-    decided = {"enum": [_AGREED, "還沒決定", "被否決", "後來改掉"]}
+    decided = {"enum": [_AGREED, "還沒決定", "被否決", "後來改掉", "只是派工作", "只是報告"]}
     taken = {"enum": [*_TAKEN, "推掉", "開玩笑", "沒人接"]}
     return _object(
-        decisions=_rows(15, evidence=evidence, outcome=_TEXT, status=decided, text=_TEXT),
-        action_items=_rows(
-            15, evidence=evidence, outcome=_TEXT, status=taken, owner=_MAYBE, due=_MAYBE, text=_TEXT
+        decisions=_rows(
+            15, quote=_TEXT, evidence=evidence, outcome=_TEXT, status=decided, text=_TEXT
         ),
-        withdrawn=_rows(5, evidence=evidence, text=_TEXT),
+        action_items=_rows(
+            15,
+            quote=_TEXT,
+            evidence=evidence,
+            outcome=_TEXT,
+            status=taken,
+            owner=_MAYBE,
+            due=_MAYBE,
+            text=_TEXT,
+        ),
+        withdrawn=_rows(5, quote=_TEXT, evidence=evidence, text=_TEXT),
     )
 
 
@@ -209,36 +231,49 @@ class _Reader:
         return tidy(value, self._spoken)
 
     def _items(self, rows: Any) -> list[Found]:
-        found: list[Found] = []
-        for row in rows:
-            text, lines = self._text(row["text"]), self._lines(row["evidence"])
-            if self._supported(text, lines):
-                found.append(Found(text, tuple(line.id for line in lines)))
-        return found
+        return [
+            Found(self._text(row["text"]), tuple(line.id for line in lines))
+            for row in rows
+            if (lines := self._support(row))
+        ]
 
-    def _lines(self, numbers: Sequence[int]) -> list[Utterance]:
-        real = {n for n in numbers if type(n) is int and 1 <= n <= len(self._shown)}
-        return [self._shown[n - 1] for n in sorted(real)]
+    def _support(self, row: dict[str, Any]) -> list[Utterance]:
+        """The lines that hold up an item, or none when it has to be left out.
 
-    def _supported(self, text: str, lines: Sequence[Utterance]) -> bool:
-        """The previous block has already reported what only its own lines support. An item that
-        shares no word with its lines points at the wrong ones."""
+        A small model counts lines badly but copies words well. So where it was asked for a
+        `quote`, the lines are those around the one that holds the quote, and an item whose quote
+        nobody said is dropped. The previous block has already reported what only its lines
+        support."""
+        numbers: set[int] = {
+            n for n in row["evidence"] if type(n) is int and 1 <= n <= len(self._shown)
+        }
+        text = self._text(row["text"])
+        if "quote" in row:
+            at = self._place(row["quote"])
+            numbers = {at, *(n for n in numbers if abs(n - at) <= _REACH)} if at else set[int]()
+        lines = [self._shown[n - 1] for n in sorted(numbers)]
         said = "\n".join(self._names.said(line) for line in lines)
-        good = any(line.id in self._new for line in lines) and bool(pairs(text) & pairs(said))
-        if not good:
+        if not (text and pairs(text) & pairs(said) and any(line.id in self._new for line in lines)):
             log.info("left out an item without support")
-        return good
+            return []
+        return lines
+
+    def _place(self, quote: str) -> int | None:
+        """The number of the line that says `quote`."""
+        wanted = pairs(self._text(quote))
+        shares = [len(wanted & pairs(line.text)) / len(wanted or {""}) for line in self._shown]
+        best = max(shares)
+        return shares.index(best) + 1 if best >= _QUOTED else None
 
     def _tasks(self, rows: Any) -> list[FoundTask]:
         found: list[FoundTask] = []
         for row in rows:
-            text, lines = self._text(row["text"]), self._lines(row["evidence"])
-            if row["status"] not in _TAKEN or not self._supported(text, lines):
+            if row["status"] not in _TAKEN or not (lines := self._support(row)):
                 continue
             owner, owner_text = self._owner(row["owner"], lines)
             found.append(
                 FoundTask(
-                    text,
+                    self._text(row["text"]),
                     tuple(line.id for line in lines),
                     owner,
                     owner_text,
@@ -292,12 +327,13 @@ def read_notes(chat: Chat, block: Block, names: Names) -> Notes:
     )
 
 
-def read_matters(chat: Chat, block: Block, names: Names) -> Matters:
+def read_matters(chat: Chat, block: Block, names: Names, think: bool) -> Matters:
     """Raises `ReplyError` when no reply was usable."""
     return ask(
         chat,
         _messages(block, names, _MATTERS_TASK),
         _Reader(block, names).matters,
         schema=_matters_schema(len(block.shown)),
-        max_tokens=MATTERS_TOKENS,
+        max_tokens=MATTERS_TOKENS + (THINK_TOKENS if think else 0),
+        think=think,
     )

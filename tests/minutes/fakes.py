@@ -42,8 +42,11 @@ def meeting(*lines: tuple[str | None, str]) -> Transcript:
     )
 
 
-def decision(text: str, *evidence: int, status: str = "拍板") -> dict[str, Any]:
-    return {"evidence": list(evidence), "outcome": "", "status": status, "text": text}
+def decision(
+    text: str, *evidence: int, status: str = "拍板", quote: str | None = None
+) -> dict[str, Any]:
+    row = {"evidence": list(evidence), "outcome": "", "status": status, "text": text}
+    return row if quote is None else {**row, "quote": quote}
 
 
 def task(
@@ -111,14 +114,17 @@ class FakeModel:
         schema: Mapping[str, Any],
         max_tokens: int,
         temperature: float,
+        think: bool = False,
     ) -> str:
         asked = messages[1]["content"]
         self.requests.append(asked)
         parts = schema["properties"]
         if "decisions" in parts:
             answer: Answer = _next(self._matters) if self._matters else matters()
+            answer = _with_quotes(answer, asked)
         elif "topics" in parts:
             answer = _next(self._notes) if self._notes else _one_topic(asked)
+            answer = _with_quotes(answer, asked)
         elif "relation" in parts:
             earlier, later = re.findall(r"^[前後]者：(.*)$", asked, re.MULTILINE)
             answer = {"why": "", "relation": self._relation(earlier, later)}
@@ -132,6 +138,20 @@ class FakeModel:
 
 def _next(answers: list[Any]) -> Any:
     return answers.pop(0) if len(answers) > 1 else answers[0]
+
+
+def _with_quotes(answer: Answer, asked: str) -> Answer:
+    """Items that a test gives no quote copy the first line they point at."""
+    if isinstance(answer, str):
+        return answer
+    said = dict(re.findall(r"^\[(\d+)\] [^：]*：(.*)$", asked, re.MULTILINE))
+
+    def quoted(row: dict[str, Any]) -> dict[str, Any]:
+        first = next(iter(row["evidence"]), 0)
+        return {"quote": said.get(str(first), ""), **row}
+
+    lists = {"decisions", "action_items", "withdrawn", "open_questions"} & answer.keys()
+    return {**answer, **{name: [quoted(row) for row in answer[name]] for name in lists}}
 
 
 def _one_topic(asked: str) -> dict[str, Any]:

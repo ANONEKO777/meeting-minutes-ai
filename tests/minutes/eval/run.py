@@ -109,6 +109,7 @@ def main() -> int:
     parser.add_argument("--only")
     parser.add_argument("--noise", action="store_true", help="score a noisy copy as well")
     parser.add_argument("--details", action="store_true")
+    parser.add_argument("--think", action="store_true")
     parser.add_argument("--block", type=int, default=Limits().block_tokens)
     parser.add_argument("--context", type=int, default=8192)
     parser.add_argument("--extra", default="", help="more options for llama-server")
@@ -146,10 +147,11 @@ def main() -> int:
                 keep=None,
                 progress=lambda fraction: None,
                 cancel=cancel,
-                limits=Limits(options.block),
+                limits=Limits(options.block, think=options.think),
             )
             seconds = time.monotonic() - began
             report = score(meeting, minutes)
+
             (options.out / f"{meeting.name}.json").write_text(
                 json.dumps(asdict(minutes), ensure_ascii=False, indent=1), "utf-8"
             )

@@ -59,6 +59,7 @@ class Limits:
 
     block_tokens: int = 2000
     overlap_tokens: int = 250
+    think: bool = False
 
 
 class LlamaMinutesWriter:
@@ -105,7 +106,7 @@ def write_minutes(
             raise Cancelled
 
     try:
-        reading = _read_all(chat, blocks, Names(transcript.speakers), step)
+        reading = _read_all(chat, blocks, Names(transcript.speakers), limits.think, step)
         return _Assembly(transcript, chat, keep, step).minutes(reading)
     except LlmError as exc:
         log.error("the language model stopped answering: %s", exc)
@@ -122,12 +123,12 @@ class _Reading:
 
 
 def _read_all(
-    chat: Chat, blocks: Sequence[Block], names: Names, step: Callable[[], None]
+    chat: Chat, blocks: Sequence[Block], names: Names, think: bool, step: Callable[[], None]
 ) -> _Reading:
     reading = _Reading()
     for block in blocks:
         try:
-            reading.matters.append(read_matters(chat, block, names))
+            reading.matters.append(read_matters(chat, block, names, think))
         except ReplyError as exc:
             log.warning("no decisions from the block at %d ms: %s", block.start_ms, exc)
             reading.failed.append(block)

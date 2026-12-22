@@ -122,7 +122,7 @@ _WRONG = {a: b for a, b in (*_SOUNDS_LIKE, *(pair[::-1] for pair in _SOUNDS_LIKE
 
 
 def with_noise(meeting: Meeting, seed: int = 7) -> Meeting:
-    """As a recognizer might hear it: about 4 in 100 characters wrong, no punctuation, fillers,
+    """As a recognizer might hear it: about 5 in 100 characters wrong, no punctuation, fillers,
     and one utterance in eight with no known speaker."""
     rng = random.Random(seed)
 

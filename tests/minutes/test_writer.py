@@ -89,6 +89,17 @@ def test_a_decision_the_transcript_does_not_support_is_dropped(evidence: tuple[i
     assert write(PLAN, model).decisions == ()
 
 
+def test_a_decision_with_a_quote_nobody_said_is_dropped() -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 3, quote="我們決定改用雲端主機")])])
+    assert write(PLAN, model).decisions == ()
+
+
+def test_the_quote_corrects_a_wrong_line_number() -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 1, quote="伺服器就用新竹那台")])])
+    (only,) = write(PLAN, model).decisions
+    assert "u3" in only.evidence
+
+
 @pytest.mark.parametrize("status", ["還沒決定", "被否決", "後來改掉"])
 def test_only_settled_decisions_are_kept(status: str) -> None:
     model = FakeModel([matters([decision("伺服器用新竹那台", 3, status=status)])])
