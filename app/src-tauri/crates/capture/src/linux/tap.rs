@@ -18,7 +18,8 @@ use pulseaudio::protocol::{
 use super::{connection::Connection, now};
 use crate::{
     CaptureError,
-    platform::{Packet, Time},
+    mono::{Encoding, Layout},
+    platform::{Packet, Time, Timing},
 };
 
 /// How much sound the server collects before it sends some. It also sets how far ahead a sink may
@@ -43,8 +44,7 @@ pub(super) enum Recorded<'a> {
 pub(super) struct Tap {
     pub channel: u32,
     rate: u32,
-    channels: usize,
-    gain: f32,
+    layout: Layout,
     held: Vec<f32>,
     question: Option<Question>,
     clock: Clock,
@@ -91,12 +91,15 @@ impl Tap {
                 ..RecordStreamParams::default()
             }))?;
         let channels = usize::from(reply.sample_spec.channels).max(1);
+        let layout = if playback {
+            Layout::playback(Encoding::F32, channels)
+        } else {
+            Layout::microphone(Encoding::F32, channels)
+        };
         Ok(Self {
             channel: reply.channel,
             rate: reply.sample_spec.sample_rate,
-            channels,
-            // A call plays on the front pair of a surround output and leaves the rest silent.
-            gain: 1.0 / if playback { channels.min(2) } else { channels } as f32,
+            layout,
             held: Vec::new(),
             question: None,
             clock: Clock::default(),
@@ -104,12 +107,7 @@ impl Tap {
     }
 
     pub fn hear(&mut self, bytes: &[u8], connection: &mut Connection) -> Result<(), CaptureError> {
-        let (samples, _) = bytes.as_chunks::<4>();
-        self.held
-            .extend(samples.chunks_exact(self.channels).map(|frame| {
-                let sum: f32 = frame.iter().map(|sample| f32::from_le_bytes(*sample)).sum();
-                sum * self.gain
-            }));
+        self.held.extend(self.layout.to_mono(bytes));
         if self.question.is_none() {
             self.question = Some(Question {
                 asked: now(),
@@ -136,7 +134,7 @@ impl Tap {
         if samples.is_empty() {
             return None;
         }
-        let frame = 4 * self.channels as i64;
+        let frame = self.layout.frame_bytes() as i64;
         let queued = (latency.write_offset - latency.read_offset).max(0) / frame;
         let seconds = |samples: f64| samples / f64::from(self.rate);
         let asked = answered.seconds_since(question.asked) / 2.0;
@@ -151,6 +149,7 @@ impl Tap {
         };
         Some(Packet {
             time,
+            timing: Timing::Device,
             rate: self.rate,
             samples,
         })

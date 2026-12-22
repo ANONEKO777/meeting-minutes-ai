@@ -40,7 +40,7 @@ impl Supervisor {
         let mut connection = match self.open() {
             Ok(stream) => {
                 let _ = opened.send(Ok(()));
-                Connection::Open(stream)
+                self.connected(stream)
             }
             Err(error) => {
                 let _ = opened.send(Err(error));
@@ -57,39 +57,39 @@ impl Supervisor {
     }
 
     fn check(&self, connection: Connection, stood_still: bool) -> Connection {
-        let reopen = match connection {
-            Connection::Open(mut stream) => match stream.health() {
-                Health::Live if !stood_still && !self.microphone_died() => {
-                    return Connection::Open(stream);
-                }
-                Health::Live | Health::Moved => {
-                    // Two open streams would both write to this track.
-                    drop(stream);
-                    self.open()
-                }
-                Health::Lost => {
-                    self.events.add(Event::Lost { track: self.track });
-                    return Connection::Lost;
-                }
-            },
-            Connection::Lost => match self.open() {
-                Ok(stream) => Ok(stream),
-                Err(_) => return Connection::Lost,
-            },
+        let Connection::Open(mut stream) = connection else {
+            return self
+                .open()
+                .map_or(Connection::Lost, |stream| self.connected(stream));
         };
-        match reopen {
-            Ok(stream) => {
-                self.events.add(Event::Connected {
-                    track: self.track,
-                    name: stream.name(),
-                });
-                Connection::Open(stream)
+        let health = match stream.health() {
+            Health::Live if stood_still => Health::Moved,
+            Health::Live if self.microphone_died() => Health::Lost,
+            health => health,
+        };
+        match health {
+            Health::Live => Connection::Open(stream),
+            Health::Moved => {
+                // Two open streams would both write to this track.
+                drop(stream);
+                self.open()
+                    .map_or_else(|_| self.lost(), |stream| self.connected(stream))
             }
-            Err(_) => {
-                self.events.add(Event::Lost { track: self.track });
-                Connection::Lost
-            }
+            Health::Lost => self.lost(),
         }
+    }
+
+    fn lost(&self) -> Connection {
+        self.events.add(Event::Lost { track: self.track });
+        Connection::Lost
+    }
+
+    fn connected(&self, stream: Box<dyn Stream>) -> Connection {
+        self.events.add(Event::Connected {
+            track: self.track,
+            name: stream.name(),
+        });
+        Connection::Open(stream)
     }
 
     fn open(&self) -> Result<Box<dyn Stream>, CaptureError> {

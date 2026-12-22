@@ -20,7 +20,7 @@ use super::{
 use crate::{
     CaptureError, SAMPLE_RATE,
     align::Aligner,
-    platform::{Feed, Health, Packet, Source, Stream, Time},
+    platform::{Feed, Health, Packet, Source, Stream, Time, Timing},
 };
 
 /// The streams of an app are added up this long after they were heard, so that all have arrived.
@@ -344,6 +344,7 @@ impl Mix {
             .retain(|voice| !voice.ended || voice.first + voice.sound.placed() > taken);
         Some(Packet {
             time,
+            timing: Timing::Device,
             rate: SAMPLE_RATE,
             samples,
         })

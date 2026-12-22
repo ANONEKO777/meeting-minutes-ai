@@ -59,10 +59,19 @@ pub(crate) enum Source {
     App(String),
 }
 
+/// Where a packet's time comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Timing {
+    Device,
+    /// From the moment the packet arrived.
+    Guessed,
+}
+
 /// Consecutive sound at the device's own rate, already mixed to one channel.
 pub(crate) struct Packet {
     /// When the first sample was heard or played.
     pub time: Time,
+    pub timing: Timing,
     pub rate: u32,
     pub samples: Vec<f32>,
 }
@@ -98,6 +107,10 @@ pub(crate) trait Platform: Send + Sync + 'static {
     /// asked for permission, this is what makes the system ask.
     fn open(&self, source: &Source, feed: Feed) -> Result<Box<dyn Stream>, CaptureError>;
 }
+
+/// A packet this much later than the end of the last one follows a hole, and is not just jitter.
+/// Audio systems lose sound in periods of about 10 ms, so one lost period has to be seen.
+pub(crate) const HOLE: Duration = Duration::from_millis(5);
 
 /// Audio waiting for the writer at most this long before some is dropped, at 10 ms a packet.
 pub(crate) const QUEUED_PACKETS: usize = 4096;
@@ -152,7 +165,9 @@ impl Feed {
         }
     }
 
-    /// `time` is when the first sample was heard, or `None` when the device does not know.
+    /// `time` is when the first sample was heard. From one packet to the next it must agree with
+    /// the number of samples to well within [`HOLE`], or the sound is torn.
+    /// Pass `None` when the device does not know the time that well.
     pub fn push(&self, time: Option<Time>, rate: u32, samples: Vec<f32>) {
         if samples.is_empty() {
             return;
@@ -161,19 +176,24 @@ impl Feed {
         self.last_push.store(now.0, Ordering::Relaxed);
         let mut packet = Packet {
             time: now,
+            timing: Timing::Guessed,
             rate,
             samples,
         };
         let arrived = now - packet.duration();
-        packet.time = time
-            .filter(|time| arrived.seconds_since(*time).abs() < PLAUSIBLE_DELAY)
-            .unwrap_or(arrived);
+        packet.time = arrived;
+        if let Some(time) = time
+            && arrived.seconds_since(time).abs() < PLAUSIBLE_DELAY
+        {
+            packet.time = time;
+            packet.timing = Timing::Device;
+        }
         if let Err(TrySendError::Full((_, packet))) = self.queue.try_send((self.track, packet)) {
             self.lost.add(packet.duration());
         }
     }
 
-    /// The device itself reported that audio went missing before it reached us.
+    /// Audio went missing before it reached us. Only the platform can tell this from a pause.
     pub fn report_lost(&self, duration: Duration) {
         self.lost.add(duration);
     }

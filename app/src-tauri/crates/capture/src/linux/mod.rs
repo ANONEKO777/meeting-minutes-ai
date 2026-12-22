@@ -22,7 +22,7 @@ use catalog::{Catalog, Endpoints};
 use connection::Connection;
 
 #[derive(Default)]
-pub(crate) struct Current;
+pub(crate) struct Current {}
 
 /// `CLOCK_MONOTONIC`, which stands still while the computer sleeps.
 fn now() -> Time {

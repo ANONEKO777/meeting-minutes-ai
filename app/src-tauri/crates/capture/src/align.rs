@@ -8,12 +8,12 @@ use std::collections::VecDeque;
 
 use crate::{
     SAMPLE_RATE,
-    platform::{Packet, Time},
+    platform::{HOLE, Packet, Time, Timing},
     resample::Kernel,
 };
 
-/// A packet this far from where the last one ended is a real gap or a repeat, not timer jitter.
-const JUMP_SECONDS: f64 = 0.020;
+/// The same for times taken from a packet's arrival, which depends on when a thread ran.
+const GUESSED_JUMP_SECONDS: f64 = 0.100;
 /// How fast the reader follows the device's clock, in radians a second. Slow enough to average
 /// out the jitter of single packet times, fast enough to stay under a millisecond at 100 ppm.
 const FOLLOW: f64 = 0.1;
@@ -58,11 +58,15 @@ impl Run {
             + (self.source.len() as f64 - self.position) / rate
     }
 
-    fn fit(&self, start: f64, rate: f64) -> Fit {
+    fn fit(&self, start: f64, rate: f64, timing: Timing) -> Fit {
         let error = start - self.end_seconds(rate);
-        if error > JUMP_SECONDS {
+        let jump = match timing {
+            Timing::Device => HOLE.as_secs_f64(),
+            Timing::Guessed => GUESSED_JUMP_SECONDS,
+        };
+        if error > jump {
             Fit::Apart
-        } else if error < -JUMP_SECONDS {
+        } else if error < -jump {
             Fit::Repeats { seconds: -error }
         } else {
             Fit::Continues { error }
@@ -98,7 +102,11 @@ impl Aligner {
             self.kernel = None;
             self.drift = 0.0;
         }
-        match self.run.as_mut().map(|run| (run.fit(start, rate), run)) {
+        match self
+            .run
+            .as_mut()
+            .map(|run| (run.fit(start, rate, packet.timing), run))
+        {
             Some((Fit::Continues { error }, run)) => {
                 let wanted = 2.0 * FOLLOW * error + self.drift;
                 run.correction = wanted.clamp(-MAX_CORRECTION, MAX_CORRECTION);
@@ -247,6 +255,7 @@ mod tests {
             let noise = (index.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f64 / 2f64.powi(24);
             Packet {
                 time: Time(ORIGIN.0 + ((start + (noise - 0.5) * self.jitter) * 1e9) as i64),
+                timing: Timing::Device,
                 rate: self.rate,
                 samples: (0..self.packet)
                     .map(|n| tone((first + n as u64) as f64 / true_rate) as f32)
@@ -367,6 +376,37 @@ mod tests {
         assert!(time_error(&output[100..15_900], 100).abs() < 1e-5);
         assert!(silent(&output[16_050..39_950]));
         assert!(time_error(&output[40_100..55_900], 40_100).abs() < 1e-5);
+    }
+
+    #[test]
+    fn one_lost_period_is_a_gap_and_not_a_shift() {
+        let device = exact(48_000);
+        let mut aligner = Aligner::new(ORIGIN);
+        for index in (0..100).chain(101..200) {
+            aligner.push(&device.packet(index));
+        }
+        let output = aligner.take(31_900);
+        assert!(time_error(&output[100..15_900], 100).abs() < 1e-5);
+        assert!(silent(&output[16_050..16_110]));
+        assert!(time_error(&output[16_260..], 16_260).abs() < 1e-5);
+    }
+
+    #[test]
+    fn guessed_times_may_be_rough_without_tearing_the_sound() {
+        let device = Device {
+            jitter: 0.030,
+            ..exact(48_000)
+        };
+        let mut aligner = Aligner::new(ORIGIN);
+        for index in 0..3000 {
+            aligner.push(&Packet {
+                timing: Timing::Guessed,
+                ..device.packet(index)
+            });
+        }
+        let output = aligner.take(479_000);
+        assert!(worst_click(&output[2000..]) < 2e-4);
+        assert!(time_error(&output[470_000..478_000], 470_000).abs() < 0.005);
     }
 
     #[test]
