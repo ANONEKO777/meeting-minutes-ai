@@ -122,7 +122,7 @@ class MinutesWriter(Protocol):
 | capture-mac | `app/src-tauri/crates/capture/src/macos*`、對應的測試與範例 |
 | capture-linux | `app/src-tauri/crates/capture/src/linux*`、對應的測試與範例 |
 | ui | `app/` 其餘部分 |
-| build | `.github/`、`installer/`、`scripts/mac/`、`scripts/linux/`、`scripts/release/`、`tests/build/`、`THIRD-PARTY-NOTICES.md` |
+| build | `.github/`、`installer/`、`scripts/mac/`、`scripts/linux/`、`scripts/release/`、`tests/release/`、`THIRD-PARTY-NOTICES.md` |
 | m0-asr | `scripts/m0/asr/`、`docs/m0/asr.md` |
 | m0-diar | `scripts/m0/diar/`、`docs/m0/diarization.md` |
 
