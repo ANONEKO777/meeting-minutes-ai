@@ -12,8 +12,8 @@ import pytest
 from backend.core.errors import AppError
 from backend.core.ports import Cancelled
 from backend.llm.client import LlamaClient, LlmError, ReplyError
-from backend.llm.process_guard import guard
 from backend.llm.server import LlamaServer, LlamaSetup
+from tests.processes import runs
 
 PROGRAM = Path(__file__).with_name("fake_llama.py")
 ROOT = Path(__file__).parents[2]
@@ -45,13 +45,6 @@ def until(holds: Callable[[], bool], seconds: float = 10.0) -> bool:
 def events(folder: Path) -> str:
     path = folder / "events"
     return path.read_text("utf-8") if path.exists() else ""
-
-
-def runs(pid: int) -> bool:
-    if sys.platform == "win32":
-        listed = subprocess.check_output(["tasklist", "/FI", f"PID eq {pid}", "/NH"])
-        return str(pid).encode() in listed
-    return subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode == 0
 
 
 def server_pid(folder: Path) -> int:
@@ -138,12 +131,3 @@ def test_the_server_dies_when_its_owner_is_killed(tmp_path: Path) -> None:
     subprocess.run([sys.executable, "-c", script, *paths], cwd=ROOT, timeout=60)
     pid = server_pid(tmp_path)
     assert until(lambda: not runs(pid))
-
-
-@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
-def test_closing_the_guard_ends_the_child(platform: str) -> None:
-    if platform == "win32" and sys.platform != "win32":
-        pytest.skip("Windows only")
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    guard(child, platform).close()
-    assert child.poll() is not None

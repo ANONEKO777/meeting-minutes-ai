@@ -1,0 +1,512 @@
+// Drives the built page the way a person does, against the mock.
+//   npm run e2e -- [edge|webkit] [name filter]        (both browsers when none is named)
+import assert from "node:assert/strict";
+import { BROWSERS, openPage, servePage, startMock } from "./lib.mjs";
+
+const [which, only = ""] = process.argv.slice(2);
+const names = which ? [which] : Object.keys(BROWSERS);
+
+const line = (s, i) => s.p.locator(`[data-line='${i}']`);
+const seconds = async (s) => {
+  const [m, sec] = (await s.id("player-time").textContent()).split(" / ")[0].split(":").slice(-2).map(Number);
+  return m * 60 + sec;
+};
+const tab = (s, name) => s.p.getByRole("tab", { name }).click();
+const until = async (what, check, ms = 8000) => {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try {
+      if (await check()) return;
+    } catch (e) {
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`never happened: ${what}${last ? ` (${last})` : ""}`);
+};
+const playing = (s) => s.p.getByRole("button", { name: "暫停（空白鍵）" }).waitFor();
+
+const LANES = {
+  "import: pick, name, number of people, progress, transcript": async (s, mock) => {
+    await mock.control({ stepMs: 400 });
+    await s.id("import").click();
+    await s.p.getByLabel("會議名稱").fill("行銷會議");
+    await s.id("people").selectOption("4");
+    await s.id("start-import").click();
+    const row = s.p.locator(".meetings li", { hasText: "行銷會議" });
+    await row.getByRole("progressbar").waitFor();
+    await row.getByText("已整理").waitFor();
+    await row.getByRole("link").click();
+    await line(s, 0).waitFor();
+    assert.match(await s.p.locator(".top").textContent(), /行銷會議.*6 分/);
+  },
+  "import: seven files at once all finish": async (s, mock) => {
+    await mock.control({ stepMs: 150 });
+    await s.id("meetings").waitFor();
+    await s.p.evaluate(() => {
+      const data = new DataTransfer();
+      for (let i = 1; i <= 7; i++) data.items.add(new File(["x"], `錄音 ${i}.mp3`));
+      window.dispatchEvent(new DragEvent("drop", { dataTransfer: data }));
+    });
+    await s.p.getByRole("dialog").getByText("匯入 7 個錄音檔").waitFor();
+    await s.id("start-import").click();
+    await until("all seven are done", async () => (await s.p.locator(".meetings li", { hasText: /錄音 \d.*已整理/ }).count()) === 7, 15000);
+  },
+  "import: drop, and files that are not sound": async (s) => {
+    const drop = (name) =>
+      s.p.evaluate((name) => {
+        const data = new DataTransfer();
+        data.items.add(new File(["x"], name));
+        window.dispatchEvent(new DragEvent("drop", { dataTransfer: data }));
+      }, name);
+    await s.id("meetings").waitFor();
+    await drop("簡報.pptx");
+    await s.p.getByText("這不是錄音檔").waitFor();
+    await drop("壞掉的.mp3");
+    await s.id("start-import").click();
+    await s.p.getByRole("dialog").getByText("這個檔案打不開").waitFor();
+  },
+  "record: choose, captions, scroll away and back, stop, process, transcript": async (s, mock) => {
+    await mock.control({ captionMs: 50, stepMs: 700 });
+    await s.id("new-recording").click();
+    assert.equal(await s.p.getByRole("radio", { name: "Microsoft Teams" }).isChecked(), true);
+    await s.id("microphone").selectOption({ label: "內建麥克風陣列" });
+    await s.id("start-recording").click();
+    const list = s.p.locator(".live");
+    await until("captions fill the window", () => list.evaluate((el) => el.scrollHeight > el.clientHeight + 200));
+    const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    assert.ok((await fromEnd()) < 40, "follows the newest line");
+    await s.p.locator(".caption", { hasText: "我方" }).first().waitFor();
+    await s.p.locator(".caption", { hasText: "對方" }).first().waitFor();
+    await list.hover();
+    await s.p.mouse.wheel(0, -300);
+    await s.id("to-newest").waitFor();
+    const top = await list.evaluate((el) => el.scrollTop);
+    await s.p.waitForTimeout(500);
+    assert.equal(await list.evaluate((el) => el.scrollTop), top, "stays where the person scrolled");
+    await s.id("to-newest").click();
+    await until("back at the end", async () => (await fromEnd()) < 40);
+    assert.match(await s.p.getByRole("meter", { name: "我方的音量" }).getAttribute("aria-valuenow"), /^0/);
+
+    await s.p.getByRole("button", { name: "回到會議清單" }).click();
+    await s.p.locator(".recording-bar").click();
+    await s.id("stop-recording").click();
+    await s.p.getByText("開會時的字幕").waitFor();
+    await s.p.locator("button.caption-words").nth(3).click();
+    await playing(s);
+    await until("it plays from the caption", async () => (await seconds(s)) >= 9);
+    await line(s, 0).waitFor({ timeout: 15000 });
+  },
+  "record: the system says no, and the device fails": async (s, mock) => {
+    await mock.control({ microphone: "unsupported", output: "unsupported", app: "unsupported" });
+    await s.open("record");
+    await s.p.getByText("這台電腦不支援錄音").waitFor();
+    await mock.control({ microphone: "permission_refused", output: "permission_needed", app: "unsupported" });
+    await s.open("record");
+    await s.p.getByText("麥克風沒有開放").waitFor();
+    await s.p.getByText("第一次錄音，系統會問你").waitFor();
+    await s.p.getByText("不能只錄一個 App").waitFor();
+    await mock.control({ microphone: "granted", output: "granted", app: "granted", startCaptureFails: true });
+    await s.button("重新檢查").first().click();
+    await s.p.getByRole("radio", { name: "Discord" }).check();
+    await s.id("start-recording").click();
+    await s.p.getByText("麥克風正被另一個程式獨占使用").waitFor();
+    await s.p.getByRole("button", { name: "回到會議清單" }).click();
+    await s.id("meetings").waitFor();
+    assert.equal(await s.p.locator(".meetings li", { hasText: "會議錄音" }).count(), 0, "a recording that never began leaves nothing");
+  },
+  "record: no captions, and the backend stops": async (s, mock) => {
+    await mock.control({ liveFails: true, captionMs: 100 });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.getByText("即時字幕沒有啟動，錄音照常進行").waitFor();
+    await mock.control({ liveFails: false });
+    await s.button("再試一次").click();
+    await s.p.locator(".caption").nth(2).waitFor();
+    await mock.control({ down: true });
+    await s.p.getByText("背景服務停止了").waitFor({ timeout: 15000 });
+    const clockThen = await s.id("rec-clock").textContent();
+    await until("the clock goes on", async () => (await s.id("rec-clock").textContent()) !== clockThen);
+    await mock.control({ down: false });
+    await s.p.getByText("背景服務停止了").waitFor({ state: "detached" });
+    const before = await s.p.locator(".caption").count();
+    await until("captions go on", async () => (await s.p.locator(".caption").count()) > before);
+    await s.id("stop-recording").click();
+    await s.p.getByText("停止整理").waitFor();
+  },
+  "record: stopping works while the backend is down": async (s, mock) => {
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.locator(".caption").first().waitFor();
+    await mock.control({ down: true });
+    await s.p.getByText("背景服務停止了").waitFor({ timeout: 15000 });
+    await s.id("stop-recording").click();
+    await s.p.getByText("錄音已經存好").waitFor({ timeout: 3000 });
+    await s.id("stop-recording").waitFor({ state: "detached" });
+    await mock.control({ down: false });
+    await s.p.getByText("背景服務停止了").waitFor({ state: "detached" });
+    await s.p.locator(".meetings li", { hasText: "會議錄音" }).getByRole("button", { name: "開始整理" }).click();
+    await until("it is being processed", async () => (await s.p.locator(".meetings li", { hasText: "會議錄音" }).getByText("開始整理").count()) === 0);
+  },
+  "record: a device goes and comes back, and the computer sleeps": async (s, mock) => {
+    const notices = s.p.locator(".notice");
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.locator(".meter-source", { hasText: "Microsoft Teams" }).waitFor();
+    assert.equal(await notices.count(), 0, "the chosen devices need no words");
+    await mock.captureNotice({ kind: "lost", track: "system" });
+    const lost = s.p.getByText("對方的聲音斷了，錄音還在進行");
+    await lost.waitFor();
+    await mock.captureNotice({ kind: "interrupted", ms: 20 * 60_000 });
+    const slept = s.p.getByText("有 20 分沒有錄到");
+    await slept.waitFor();
+    await slept.waitFor({ state: "detached", timeout: 13_000 });
+    assert.equal(await lost.count(), 1, "a lost source stays until it is back");
+    await mock.captureNotice({ kind: "connected", track: "system", name: "喇叭（Realtek Audio）" });
+    const back = s.p.getByText("對方的聲音現在錄的是「喇叭（Realtek Audio）」");
+    await back.waitFor();
+    assert.equal(await lost.count(), 0);
+    await back.waitFor({ state: "detached", timeout: 13_000 });
+    const clockThen = await s.id("rec-clock").textContent();
+    await until("the clock goes on", async () => (await s.id("rec-clock").textContent()) !== clockThen);
+    await s.id("stop-recording").click();
+    await s.p.getByText("停止整理").waitFor();
+  },
+  "record: the chosen microphone is missing": async (s, mock) => {
+    await mock.control({ microphoneGone: true });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.getByText("我方的聲音現在錄的是「內建麥克風陣列」").waitFor();
+    assert.equal(await s.p.locator(".notice").count(), 1);
+  },
+  "record: the shell cannot go on, and stopping keeps the rest": async (s, mock) => {
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.id("rec-clock").waitFor();
+    await mock.captureFails();
+    await s.p.getByRole("alert").getByText("磁碟空間不足").waitFor();
+    const stopped = await s.id("rec-clock").textContent();
+    await s.p.waitForTimeout(1300);
+    assert.equal(await s.id("rec-clock").textContent(), stopped, "the clock stands still");
+    await s.id("stop-recording").click();
+    await s.p.getByText("停止整理").waitFor();
+  },
+  "record: a page loaded again finds the recording that is on": async (s, mock) => {
+    await mock.control({ stepMs: 200, captionMs: 100 });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.getByText("大家好，聲音聽得到嗎？").first().waitFor();
+    await s.p.reload();
+    await s.id("stop-recording").waitFor();
+    await s.p.getByText("大家好，聲音聽得到嗎？").first().waitFor();
+    await s.id("stop-recording").click();
+    await line(s, 0).waitFor();
+  },
+  "failure: the backend never starts, with the reason": async (s, mock) => {
+    await mock.control({ noStart: true });
+    await s.open("");
+    await s.p.getByText("找不到背景服務的檔案").waitFor();
+    await mock.control({ noStart: false });
+    await s.id("meetings").waitFor();
+  },
+  "transcript: jump, current line, keys, selection": async (s) => {
+    await s.open("meeting/m-week");
+    await line(s, 12).locator(".said").click();
+    await playing(s);
+    await s.p.locator("[data-line='12'][aria-current]").waitFor();
+    await until("the mark moves with the sound", async () => Number(await s.p.locator("[aria-current]").getAttribute("data-line")) > 12);
+    await line(s, 13).focus();
+    await s.p.keyboard.press(" ");
+    await s.p.getByRole("button", { name: "播放（空白鍵）" }).waitFor();
+    await s.p.keyboard.press("End");
+    await until("the last line has the focus", () => s.p.evaluate(() => document.activeElement?.id === "line-619"));
+    await s.p.keyboard.press("Enter");
+    await s.p.locator("[data-line='619'][aria-current]").waitFor();
+    assert.ok((await seconds(s)) > 44 * 60);
+    await s.p.keyboard.press("ArrowUp");
+    await until("the line above has the focus", () => s.p.evaluate(() => document.activeElement?.id === "line-618"));
+  },
+  "transcript: rename, change a line's speaker, merge": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await s.id("speaker-s6").getByRole("button", { name: /說話者名稱/ }).click();
+    await s.p.keyboard.type("志明");
+    await s.p.keyboard.press("Enter");
+    await s.p.locator(".line .who", { hasText: "志明" }).first().waitFor({ state: "attached" });
+    assert.equal(await s.p.locator(".line .who", { hasText: "說話者 6" }).count(), 0);
+
+    const who = line(s, 3).locator(".who");
+    await line(s, 3).hover();
+    await who.click();
+    await s.p.getByRole("menuitemradio", { name: "淑芬" }).click();
+    await until("the line has the new speaker", async () => (await who.textContent()) === "淑芬");
+
+    await s.id("speaker-s2").getByRole("button", { name: /是同一人/ }).click();
+    await s.p.getByRole("menuitem", { name: "雅婷" }).click();
+    await s.id("confirm-merge").click();
+    await s.id("speaker-s2").waitFor({ state: "detached" });
+    await tab(s, "會議紀錄");
+    assert.equal(await s.id("item-a1").getByLabel("負責人").inputValue(), "s1", "the action item follows the merge");
+    await until("the backend has it all", async () => {
+      const { transcript } = await mock.record("m-week");
+      return transcript.speakers.find((x) => x.id === "s6").name === "志明" && transcript.utterances[3].speaker_id === "s5" && !transcript.speakers.some((x) => x.id === "s2");
+    });
+  },
+  "transcript: edit text, cancel, and a save that fails": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const said = line(s, 5).locator(".said");
+    const old = await said.textContent();
+    await said.dblclick();
+    await s.p.getByLabel("這一句的文字").fill("改過的句子");
+    await s.p.keyboard.press("Enter");
+    await until("the text shows", async () => (await said.textContent()) === "改過的句子");
+    await until("the backend has it", async () => (await mock.record("m-week")).transcript.utterances[5].text === "改過的句子");
+    await until("the line has the focus again", () => s.p.evaluate(() => document.activeElement?.id === "line-5"));
+    await s.p.keyboard.press("F2");
+    await s.p.getByLabel("這一句的文字").fill("不要這個");
+    await s.p.keyboard.press("Escape");
+    assert.equal(await said.textContent(), "改過的句子");
+    await said.dblclick();
+    await s.p.getByLabel("這一句的文字").fill("存不進去");
+    await s.p.keyboard.press("Enter");
+    await s.p.getByRole("alert").getByText("磁碟滿了").waitFor();
+    await until("the saved text is back", async () => (await said.textContent()) === "改過的句子");
+    assert.notEqual(old, "改過的句子");
+  },
+  "transcript: search": async (s) => {
+    await s.open("meeting/m-week");
+    await s.id("lines").waitFor();
+    // Playwright's WebKit says that it runs on a Mac, so the page shows and expects the Mac's key there.
+    const mac = await s.p.evaluate(() => navigator.userAgent.includes("Mac OS X"));
+    assert.match(await s.id("search").getAttribute("placeholder"), mac ? /⌘F/ : /Ctrl\+F/);
+    await s.p.keyboard.press(mac ? "Meta+f" : "Control+f");
+    await s.p.keyboard.type("kubernetes");
+    await until("hits are counted", async () => /^1 \/ \d+$/.test(await s.id("hits").textContent()));
+    await s.p.keyboard.press("Enter");
+    assert.match(await s.id("hits").textContent(), /^2 \//);
+    await until("the hit is in view", () => s.p.locator(".found mark").evaluate((el) => el.getBoundingClientRect().top > 100 && el.getBoundingClientRect().bottom < innerHeight - 68));
+    await s.p.keyboard.press("Escape");
+    assert.equal(await s.p.locator("mark").count(), 0);
+  },
+  "transcript: far jumps in three hours land in view, and the place is kept": async (s) => {
+    await s.open("meeting/m-long");
+    const inView = (i) => () =>
+      line(s, i).evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const list = document.querySelector(".lines").getBoundingClientRect();
+        return box.top >= list.top && box.bottom <= list.bottom;
+      });
+    await line(s, 0).focus();
+    await s.p.keyboard.press("End");
+    await until("the last line is in view", inView(3999));
+    await s.p.locator(".track input:enabled").waitFor();
+    await s.p.getByRole("slider", { name: "播放位置" }).focus();
+    await s.p.keyboard.press("End");
+    await s.p.keyboard.press("Home");
+    for (let i = 0; i < 40; i++) await s.p.keyboard.press("PageDown");
+    await until("the playing line is in view after 40 minutes", async () => {
+      const i = Number(await s.p.locator("[aria-current]").getAttribute("data-line"));
+      return i > 850 && i < 950 && (await inView(i)());
+    });
+    const at = Number(await s.p.locator("[aria-current]").getAttribute("data-line"));
+    await tab(s, "發言統計");
+    await tab(s, "逐字稿");
+    await until("the place is kept", inView(at));
+  },
+  "minutes: sources, edit, add, delete, undo, status": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    const saved = async () => (await mock.record("m-week")).minutes;
+    await s.id("item-d1").getByRole("button", { name: /聽原話/ }).click();
+    await playing(s);
+    await until("it plays the source", async () => Math.abs((await seconds(s)) - 18 * 60 - 53) < 4);
+
+    await s.id("item-d1").getByRole("button", { name: /^內容/ }).click();
+    await s.p.getByRole("textbox", { name: "內容" }).fill("匯出功能確定不做");
+    await s.p.keyboard.press("Enter");
+    await until("the decision is saved as the person's", async () => (await saved()).decisions.some((d) => d.text === "匯出功能確定不做" && d.origin === "user" && d.evidence.length === 1));
+
+    await s.button("加一項待辦").click();
+    await s.p.getByRole("textbox", { name: "加一項待辦" }).fill("寄會議紀錄給大家");
+    await s.p.keyboard.press("Enter");
+    await until("the new action item has the playing line as its source", async () => (await saved()).action_items.some((a) => a.text === "寄會議紀錄給大家" && a.evidence.length === 1));
+
+    await s.id("item-a1").getByLabel("狀態").selectOption("done");
+    await s.id("item-a1").getByLabel("負責人").selectOption({ label: "怡君" });
+    await s.id("item-a2").getByRole("button", { name: /^期限/ }).click();
+    await s.p.getByRole("textbox", { name: "期限" }).fill("月底");
+    await s.p.keyboard.press("Enter");
+    await s.id("item-a2").getByLabel("負責人").selectOption({ label: "別人…" });
+    await s.p.getByRole("textbox", { name: "負責人" }).fill("法務");
+    await s.p.keyboard.press("Enter");
+    await until("status, owner and due are saved", async () => {
+      const { action_items: a } = await saved();
+      return a[0].status === "done" && a[0].owner === "s3" && a[1].due === "月底" && a[1].owner === null && a[1].owner_text === "法務";
+    });
+
+    await s.id("item-d3").hover();
+    await s.id("item-d3").getByRole("button", { name: "刪除" }).click();
+    await until("the decision is gone", async () => (await saved()).decisions.length === 2);
+    await s.button("復原").click();
+    await until("the decision is back", async () => (await saved()).decisions.length === 3);
+
+    await s.p.getByRole("complementary", { name: "專有名詞" }).getByRole("button", { name: /API/ }).click();
+    await until("the term is searched", async () => (await s.id("search").inputValue()) === "API");
+  },
+  "mind map: jump, points, SVG and PNG": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await tab(s, "心智圖");
+    await s.id("node-d1").click();
+    await playing(s);
+    await until("it plays the source", async () => Math.abs((await seconds(s)) - 18 * 60 - 53) < 4);
+    await s.id("map-svg").click();
+    await s.p.getByText("已經匯出心智圖").waitFor();
+    await s.id("map-png").click();
+    await until("both files are saved", async () => (await mock.saved()).length === 2, 15000);
+    const [svg, png] = await mock.saved();
+    const text = Buffer.from(svg.bytes).toString("utf8");
+    assert.equal(svg.name, "產品週會 心智圖.svg");
+    assert.ok(text.includes("匯出功能延到下一版") && !text.includes("var(") && !text.includes("class="), "the file needs no style sheet");
+    const bytes = Buffer.from(png.bytes);
+    assert.equal(bytes.toString("latin1", 1, 4), "PNG");
+    const colours = await s.p.evaluate(async (data) => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(data)], { type: "image/png" }));
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data: px } = context.getImageData(0, 0, image.width, image.height);
+      const seen = new Set();
+      for (let i = 0; i < px.length; i += 4) seen.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]);
+      return { width: image.width, count: seen.size, white: seen.has(0xffffff) };
+    }, png.bytes);
+    assert.ok(colours.width > 1500 && colours.count > 50 && colours.white, `the picture is drawn: ${JSON.stringify(colours)}`);
+    await s.p.getByLabel("顯示討論重點").uncheck();
+    await s.id("node-p1a").waitFor({ state: "detached" });
+  },
+  "statistics: labelled as an estimate": async (s) => {
+    await s.open("meeting/m-week");
+    await tab(s, "發言統計");
+    await s.p.getByText("估計值").waitFor();
+    const shares = (await s.p.locator(".bar").allTextContents()).map((x) => Number.parseInt(x, 10));
+    assert.ok(Math.abs(shares.reduce((a, b) => a + b, 0) - 100) <= 3, String(shares));
+  },
+  "export: files, copy, and a disk that refuses": async (s, mock) => {
+    await s.open("meeting/m-week");
+    for (const name of ["會議紀錄（Word）", "字幕（SRT）"]) {
+      await s.id("export").click();
+      await s.p.getByRole("menuitem", { name }).click();
+      await s.p.getByText("已經匯出").waitFor();
+    }
+    await until("two files", async () => (await mock.saved()).length === 2);
+    assert.deepEqual((await mock.saved()).map((f) => f.name), ["產品週會.docx", "產品週會.srt"]);
+    await mock.control({ saveFails: true });
+    await s.id("export").click();
+    await s.p.getByRole("menuitem", { name: "會議紀錄（Markdown）" }).click();
+    await s.p.getByRole("alert").getByText("檔案存不進去").waitFor();
+  },
+  "process: steps without a model are named, and a page opened midway follows on": async (s, mock) => {
+    await mock.control({ stepMs: 500, skipped: ["minutes"] });
+    await s.open("meeting/m-ready");
+    await s.button("開始整理").click();
+    await s.p.getByText("停止整理").waitFor();
+    await s.p.reload();
+    await s.p.getByText(/已完成 \d+%/).waitFor();
+    await s.p.getByText("有些步驟沒有做：「整理會議紀錄」").waitFor();
+    await tab(s, "會議紀錄");
+    await s.p.getByText("還沒有會議紀錄").waitFor();
+    await s.p.reload();
+    await s.p.getByText("有些步驟沒有做：「整理會議紀錄」").waitFor();
+  },
+  "failure: a job fails, says why, and goes on; stop a job": async (s, mock) => {
+    await mock.control({ failAt: "asr", stepMs: 300 });
+    await s.open("meeting/m-ready");
+    await s.button("開始整理").click();
+    await s.p.getByText("記憶體不夠").waitFor();
+    await s.p.reload();
+    await s.p.getByText("記憶體不夠").waitFor();
+    await mock.control({ stepMs: 1500 });
+    await s.id("again").click();
+    await s.id("cancel-job").click();
+    await s.p.getByText("這場會議還沒整理").waitFor();
+    await mock.control({ stepMs: 200 });
+    await s.button("開始整理").click();
+    await line(s, 0).waitFor();
+  },
+  "failure: the backend stops and comes back": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await line(s, 0).waitFor();
+    await mock.control({ down: true });
+    await s.p.getByText("背景服務停止了，正在重新連線").waitFor({ timeout: 15000 });
+    assert.equal(await s.id("export").isDisabled(), true);
+    await mock.control({ down: false });
+    await s.p.getByText("背景服務停止了，正在重新連線").waitFor({ state: "detached" });
+    await line(s, 2).locator(".said").click();
+    await playing(s);
+  },
+  "meetings: rename, delete, an interrupted recording": async (s, mock) => {
+    await mock.control({ stepMs: 200 });
+    await s.id("meeting-m-cut").getByRole("button", { name: "開始整理" }).click();
+    await s.id("meeting-m-cut").getByText("已整理").waitFor();
+    await s.id("meeting-m-cut").getByRole("button", { name: /其他動作/ }).click();
+    await s.p.getByRole("menuitem", { name: "改名稱" }).click();
+    await s.p.getByRole("dialog").getByLabel("名稱").fill("供應商報價");
+    await s.p.keyboard.press("Enter");
+    await s.id("meeting-m-cut").getByText("供應商報價").waitFor();
+    await s.id("meeting-m-cut").getByRole("button", { name: /其他動作/ }).click();
+    await s.p.getByRole("menuitem", { name: "刪除會議" }).click();
+    await s.id("confirm-delete").click();
+    await s.id("meeting-m-cut").waitFor({ state: "detached" });
+    await mock.control({ empty: true });
+    await s.open("");
+    await s.p.getByText("還沒有會議").waitFor();
+  },
+  "first start: download, then update from the settings": async (s, mock) => {
+    await mock.control({ setup: "missing", stepMs: 500 });
+    await s.open("");
+    await s.p.getByText("第一次使用").waitFor();
+    await s.id("download").click();
+    await s.id("downloading").waitFor();
+    await s.p.reload();
+    await s.id("downloading").waitFor();
+    await s.id("setup-done").click();
+    await s.id("open-settings").click();
+    await s.id("update-check").click();
+    await s.p.getByText("0.2.0").waitFor();
+    await mock.control({ update: "failed" });
+    await s.open("settings");
+    await s.id("update-check").click();
+    await s.p.getByText("連不到更新伺服器").waitFor();
+  },
+};
+
+const page = await servePage();
+let failed = 0;
+for (const name of names) {
+  const browser = await BROWSERS[name]();
+  const todo = Object.entries(LANES).filter(([lane]) => lane.includes(only));
+  const worker = async () => {
+    const mock = await startMock();
+    for (let next = todo.shift(); next; next = todo.shift()) {
+      const [lane, run] = next;
+      await mock.reset();
+      const s = await openPage(browser, page, mock);
+      try {
+        await run(s, mock);
+        assert.deepEqual(s.errors, [], "errors in the page");
+        assert.deepEqual(s.outside, [], "requests to other computers");
+        console.log(`PASS ${name} ${lane}`);
+      } catch (e) {
+        failed++;
+        console.log(`FAIL ${name} ${lane}\n     ${String(e.stack ?? e).split("\n").slice(0, 6).join("\n     ")}`);
+        await s.p.screenshot({ path: `dist-mock/fail-${name}-${lane.replace(/\W+/g, "-")}.png` }).catch(() => undefined);
+      }
+      await s.close();
+    }
+    mock.close();
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  await browser.close();
+}
+await page.close();
+console.log(failed === 0 ? "ALL PASS" : `${failed} FAILED`);
+process.exit(failed === 0 ? 0 : 1);

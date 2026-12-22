@@ -1,0 +1,18 @@
+{
+  "bundle": {
+    "resources": {
+      "../../installer/build/backend/": "backend/",
+      "../../installer/build/tools/windows/ffmpeg/": "ffmpeg/",
+      "../../installer/build/licenses/": "licenses/",
+      "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "../../installer/windows/hooks.nsh",
+        "customLanguageFiles": {
+          "TradChinese": "../../installer/windows/TradChinese.nsh"
+        }
+      }
+    }
+  }
+}

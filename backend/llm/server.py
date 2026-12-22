@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 
+from backend.core import process_guard
 from backend.core.errors import AppError
 from backend.core.ports import Cancelled
 from backend.llm.client import LlamaClient
-from backend.llm.process_guard import Guard, guard
 
 HOST = "127.0.0.1"
 _START_TIMEOUT_S = 300.0
@@ -37,7 +37,9 @@ class LlamaSetup:
 class LlamaServer:
     def __init__(self, setup: LlamaSetup, cancel: threading.Event) -> None:
         self._setup, self._cancel = setup, cancel
-        self._guard: Guard | None = None
+        self._child: subprocess.Popen[bytes] | None = None
+        self._family = process_guard.make_guard()
+        """The program and what it starts, ended with the block."""
         self._api_key = secrets.token_urlsafe(32)
         self._port = 0
         self.pid = 0
@@ -75,14 +77,16 @@ class LlamaServer:
                     creationflags=_NO_WINDOW if sys.platform == "win32" else 0,
                     env={**os.environ, "LLAMA_API_KEY": self._api_key},
                 )
-            self._guard = guard(child)
+            self._child = child
+            process_guard.adopt(child)
+            self._family.adopt(child)
         except OSError as exc:
             raise AppError("llm_start_failed", "整理會議紀錄的程式無法啟動。") from exc
         self.pid = child.pid
         try:
             self._wait_until_ready(child)
         except BaseException:
-            self._guard.close()
+            self._end()
             raise
         return self
 
@@ -92,8 +96,14 @@ class LlamaServer:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        if self._guard is not None:
-            self._guard.close()
+        self._end()
+
+    def _end(self) -> None:
+        """Returns when the program is gone, which is when its memory is free."""
+        self._family.close()
+        if self._child is not None:
+            self._child.kill()
+            self._child.wait()
 
     def _wait_until_ready(self, child: subprocess.Popen[bytes]) -> None:
         deadline = time.monotonic() + _START_TIMEOUT_S

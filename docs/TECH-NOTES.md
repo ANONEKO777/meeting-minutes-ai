@@ -51,7 +51,7 @@
 3. **人數**：常常多人，使用者的團隊有六個人。Sortformer 的上限是四位說話者，不能用。
 4. **即時**：要即時字幕，也要點字幕跳到錄音位置。即時階段只跑辨識這一個模型程序，用音軌分「我方」（麥克風）與「對方」（系統聲音）；逐人的說話者標示在會後完整處理時才做（`docs/SPEC.md` §1）。
 5. **授權**：維持 AGPL-3.0-or-later，與字幕專案一致。
-6. **對象**：要給別人安裝，要有 GitHub 線上更新。做法參考字幕專案：Tauri updater 外掛、GitHub Releases 的 `latest.json`、簽章金鑰放在 GitHub 的 `release` 環境（見字幕專案的 `docs/RELEASE-KEY.zh-TW.md`）。新專案要自己的簽章金鑰與 GitHub 儲存庫，不共用字幕專案的。
+6. **對象**：要給別人安裝，Windows、macOS、Linux 都要支援（使用者於 2026-12-22 補充），要有 GitHub 線上更新。做法參考字幕專案：Tauri updater 外掛、GitHub Releases 的 `latest.json`、簽章金鑰放在 GitHub 的 `release` 環境（見字幕專案的 `docs/RELEASE-KEY.zh-TW.md`）。新專案要自己的簽章金鑰與 GitHub 儲存庫，不共用字幕專案的。
 
 ## 3. 管線與每一段的技術選項
 

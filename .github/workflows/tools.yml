@@ -1,0 +1,154 @@
+# Builds the FFmpeg and whisper.cpp that go inside the app from the sources pinned in
+# installer/tools.json, then runs them on a clean runner of each system. It uses no secret and
+# publishes nothing. The runners have no graphics card: Vulkan runs on Mesa's software driver, and
+# Metal on the graphics of a virtual Mac.
+name: tools
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/tools.yml
+      - installer/tools.json
+      - scripts/release/build_tools.py
+      - scripts/release/prove_tools.py
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Programs that make sound files
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg espeak-ng
+      - run: python3 scripts/release/prove_tools.py clips --out "$RUNNER_TEMP/clips"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clips
+          path: ${{ runner.temp }}/clips
+          if-no-files-found: error
+          retention-days: 3
+
+  # Each system is a job of its own, because Mac runners can be scarce for a long time and the
+  # others should not wait for them.
+  unix:
+    name: ${{ matrix.target }}
+    needs: clips
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            os: ubuntu-22.04
+          - target: macos
+            os: macos-15
+    env:
+      TARGET: ${{ matrix.target }}
+      # ggml passes over a Vulkan device that is really the processor, unless it is named.
+      GGML_VK_VISIBLE_DEVICES: "0"
+    steps:
+      - *checkout
+      - &uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.8.3"
+          enable-cache: false
+      - name: Compilers, and a software Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends nasm cmake g++ mesa-vulkan-drivers libvulkan1
+      - &restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: built
+        with:
+          path: installer/build/tools
+          key: tools-${{ env.TARGET }}-${{ hashFiles('installer/tools.json', 'scripts/release/build_tools.py') }}
+      - &build
+        name: Build and check
+        run: uv run --no-project --python 3.11 python scripts/release/build_tools.py "$TARGET"
+      # Saved here, so that a failure below does not throw the compile away.
+      - &save
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: installer/build/tools
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      # An artifact forgets which files are programs, and a tar archive does not.
+      - &pack
+        name: Pack the programs and leave nothing they were built from
+        run: |
+          tar -czf tools.tar.gz -C "installer/build/tools/$TARGET" .
+          rm -rf installer/build
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: test-model-${{ hashFiles('installer/tools.json') }}
+      - &fetch-clips
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: clips
+          path: clips
+      - &prove
+        name: Decode the clips and write down the sentence
+        shell: bash
+        run: |
+          mkdir tools
+          tar -xzf tools.tar.gz -C tools
+          uv run --no-project --python 3.11 python scripts/release/prove_tools.py run \
+            --tools tools --clips clips --models models
+      - &upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tools-${{ env.TARGET }}
+          path: tools.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  windows-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      TARGET: windows
+    steps:
+      - *checkout
+      - *uv
+      - name: Compilers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends nasm gcc-mingw-w64-x86-64
+      - *restore
+      - *build
+      - *save
+      - *pack
+      - *upload
+
+  windows:
+    needs: [clips, windows-build]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *uv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools-windows
+      - *fetch-clips
+      - *prove

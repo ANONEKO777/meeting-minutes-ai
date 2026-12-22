@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": {
+      "../../installer/build/backend/": "backend/",
+      "../../installer/build/tools/macos/ffmpeg/": "ffmpeg/",
+      "../../installer/build/tools/macos/runtimes/": "runtimes/",
+      "../../installer/build/licenses/": "licenses/",
+      "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    }
+  }
+}

@@ -1,0 +1,357 @@
+import { type KeyboardEvent, type MouseEvent, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { ChevronDown, ChevronUp, Gavel, ListTodo, LocateFixed, Pencil, Search, X } from "lucide-react";
+import { COMMAND_KEY, OS, hasCommandKey } from "../api/platform";
+import { type MeetingId, type Minutes, type Speaker, type SpeakerId, type Transcript, type Utterance, readItemId } from "../api/types";
+import { addItem, editLine, mergeOwner, mergeSpeakers, renameSpeaker } from "../logic/edits";
+import { clock, nameOf, slotOf, speakerName } from "../logic/format";
+import { findLines, lineAt, pieces } from "../logic/lines";
+import { useApp } from "../state/app";
+import { usePlayer } from "../state/player";
+import { Button, Dialog, IconButton, type MenuEntry, TextEditor, composing, cx, openMenu } from "../ui/kit";
+import type { Editing } from "./Meeting";
+import { Speakers } from "./Speakers";
+
+interface Props {
+  readonly id: MeetingId;
+  readonly transcript: Transcript;
+  readonly minutes: Minutes | null;
+  readonly editing: Editing;
+  readonly query: string;
+  readonly onQuery: (query: string) => void;
+  /** The tab stays in the page when another one shows, because building thousands of lines again takes too long. */
+  readonly visible: boolean;
+  readonly onShow: () => void;
+}
+
+/** Lines stand in blocks of this many, and a web view that can skips the work for blocks out of sight. */
+const BLOCK = 50;
+
+const rowId = (i: number) => `line-${i}`;
+
+export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery, visible, onShow }: Props) {
+  const { api, player, toast } = useApp();
+  const { speakers, utterances: lines } = transcript;
+  const list = useRef<HTMLDivElement>(null);
+  const current = usePlayer(player, (s) => (s.ms > 0 || s.playing ? lineAt(lines, s.ms) : -1));
+  const playing = usePlayer(player, (s) => s.playing);
+  const jumps = usePlayer(player, (s) => s.jumps);
+  const [active, setActive] = useState(() => Math.max(0, current));
+  const [writing, setWriting] = useState(-1);
+  const [renaming, setRenaming] = useState<Speaker | null>(null);
+  const [follow, setFollow] = useState(true);
+  const blocks = useMemo(() => Array.from({ length: Math.ceil(lines.length / BLOCK) }, (_, b) => b * BLOCK), [lines.length]);
+  const hits = useMemo(() => findLines(lines, query), [lines, query]);
+  const [hit, setHit] = useState(0);
+  const hitSet = useMemo(() => new Set(hits), [hits]);
+
+  const show = useCallback((i: number, block: ScrollLogicalPosition = "center") => document.getElementById(rowId(i))?.scrollIntoView({ block }), []);
+
+  useEffect(() => {
+    if (visible && current >= 0 && follow && writing < 0) show(current, "center");
+    // Following starts again with the next line, not when editing ends.
+  }, [current, follow, show, visible]);
+  useEffect(() => setFollow(true), [jumps]);
+  useStopFollowing(list, setFollow);
+
+  useEffect(() => {
+    setHit(0);
+    const first = hits[0];
+    if (!visible || query.trim() === "" || first === undefined) return;
+    setFollow(false);
+    show(first);
+    // The place moves for a new search only. An edit that changes the hits leaves it.
+  }, [query, show, visible]);
+  const toHit = (step: number) => {
+    if (hits.length === 0) return;
+    const next = (hit + step + hits.length) % hits.length;
+    setHit(next);
+    setFollow(false);
+    show(hits[next] ?? 0);
+  };
+
+  const play = (i: number) => {
+    const line = lines[i];
+    if (!line) return;
+    setActive(i);
+    player.play(line.start_ms);
+  };
+  const setSpeaker = (line: Utterance, speaker_id: SpeakerId) => editing.transcript((t) => editLine(t, line.id, { speaker_id }), () => api.editLine(id, line.id, { speaker_id }));
+  const rename = (speaker: SpeakerId, name: string) => editing.transcript((t) => renameSpeaker(t, speaker, name), () => api.renameSpeaker(id, speaker, name.trim()));
+  const merge = (from: SpeakerId, into: SpeakerId) =>
+    editing.transcript(
+      (t) => mergeSpeakers(t, from, into),
+      () => api.mergeSpeakers(id, from, into),
+      (m) => mergeOwner(m, from, into),
+    );
+  const keep = (line: Utterance, place: "decisions" | "action_items") => {
+    editing.minutes((m) => addItem(m, { list: place }, { id: readItemId(crypto.randomUUID(), "new item"), text: line.text, evidence: [line.id] }));
+    toast({ text: place === "decisions" ? "已加進決議，可以到「會議紀錄」修改文字。" : "已加進待辦，可以到「會議紀錄」填負責人和期限。", tone: "note" });
+  };
+
+  const speakerMenu = (anchor: HTMLElement, i: number) => {
+    const line = lines[i];
+    if (!line || editing.locked) return;
+    const said = speakers.find((s) => s.id === line.speaker_id);
+    const entries: MenuEntry[] = [
+      { heading: "這一句是誰說的" },
+      ...speakers.map((s) => ({ label: speakerName(s), checked: s.id === line.speaker_id, run: () => s.id !== line.speaker_id && setSpeaker(line, s.id) })),
+    ];
+    if (said) entries.push("line", { label: `幫「${speakerName(said)}」改名…`, icon: <Pencil size={15} />, run: () => setRenaming(said) });
+    openMenu(anchor, "說話者", entries);
+  };
+  const lineMenu = (anchor: HTMLElement, i: number) => {
+    const line = lines[i];
+    if (!line) return;
+    openMenu(anchor, "這一句", [
+      { label: "修改文字", icon: <Pencil size={15} />, disabled: editing.locked, run: () => setWriting(i) },
+      { label: "加為決議", icon: <Gavel size={15} />, disabled: editing.locked || !minutes, run: () => keep(line, "decisions") },
+      { label: "加為待辦", icon: <ListTodo size={15} />, disabled: editing.locked || !minutes, run: () => keep(line, "action_items") },
+    ]);
+  };
+
+  const rowOf = (target: EventTarget) => {
+    const row = target instanceof Element ? target.closest<HTMLElement>("[data-line]") : null;
+    return row ? { row, i: Number(row.dataset["line"]) } : null;
+  };
+  const onClick = (e: MouseEvent) => {
+    const at = rowOf(e.target);
+    if (!at || !(e.target instanceof Element)) return;
+    const button = e.target.closest<HTMLElement>("[data-do]");
+    if (!button) return;
+    setActive(at.i);
+    switch (button.dataset["do"]) {
+      case "play":
+        // A drag over the text selects it for copying, and is not a jump.
+        if (window.getSelection()?.isCollapsed ?? true) play(at.i);
+        break;
+      case "who":
+        speakerMenu(button, at.i);
+        break;
+      case "more":
+        lineMenu(button, at.i);
+        break;
+    }
+  };
+  const onDoubleClick = (e: MouseEvent) => {
+    const at = rowOf(e.target);
+    if (at && !editing.locked && e.target instanceof Element && e.target.closest(".said")) setWriting(at.i);
+  };
+  const focusRow = (i: number) => {
+    const to = Math.min(lines.length - 1, Math.max(0, i));
+    setActive(to);
+    setFollow(false);
+    show(to, "nearest");
+    document.getElementById(rowId(to))?.focus({ preventScroll: true });
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    const at = rowOf(e.target);
+    if (!at || at.row !== e.target || composing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const moves: Readonly<Record<string, () => void>> = {
+      ArrowDown: () => focusRow(at.i + 1),
+      ArrowUp: () => focusRow(at.i - 1),
+      Home: () => focusRow(0),
+      End: () => focusRow(lines.length - 1),
+      Enter: () => play(at.i),
+      F2: () => !editing.locked && setWriting(at.i),
+      e: () => !editing.locked && setWriting(at.i),
+      s: () => speakerMenu(at.row.querySelector<HTMLElement>(".who") ?? at.row, at.i),
+    };
+    const move = moves[e.key];
+    if (!move) return;
+    e.preventDefault();
+    move();
+  };
+
+  const saveText = useCallback(
+    (line: Utterance, text: string) => {
+      if (text !== "") editing.transcript((t) => editLine(t, line.id, { text }), () => api.editLine(id, line.id, { text }));
+    },
+    [api, id, editing],
+  );
+  const stopWriting = useCallback((i: number) => {
+    setWriting(-1);
+    window.setTimeout(() => {
+      if (document.activeElement === document.body) document.getElementById(rowId(i))?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  return (
+    <div className="transcript">
+      <div className="transcript-main">
+        <SearchBar onShow={onShow} query={query} onQuery={onQuery} hits={hits.length} at={hit} onStep={toHit} />
+        <div className="lines" ref={list} onClick={onClick} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} data-testid="lines" aria-label="逐字稿" role="group">
+          {blocks.map((start) => (
+            <ol key={start}>
+              {lines.slice(start, start + BLOCK).map((line, k) => {
+                const i = start + k;
+                return (
+                  <Row
+                    key={line.id}
+                    i={i}
+                    line={line}
+                    name={nameOf(speakers, line.speaker_id)}
+                    slot={slotOf(speakers, line.speaker_id)}
+                    first={i === 0 || lines[i - 1]?.speaker_id !== line.speaker_id}
+                    current={i === current}
+                    active={i === active}
+                    query={hitSet.has(i) ? query : ""}
+                    found={i === hits[hit]}
+                    writing={i === writing}
+                    onSave={saveText}
+                    onClose={stopWriting}
+                  />
+                );
+              })}
+            </ol>
+          ))}
+        </div>
+        {!follow && current >= 0 && playing && (
+          <Button look="main" className="to-end" onClick={() => setFollow(true)} data-testid="to-current">
+            <LocateFixed size={15} />
+            回到正在播的地方
+          </Button>
+        )}
+      </div>
+      <Speakers transcript={transcript} locked={editing.locked} onRename={rename} onMerge={merge} />
+      {renaming && <RenameSpeaker speaker={renaming} onClose={() => setRenaming(null)} onSave={(name) => rename(renaming.id, name)} />}
+    </div>
+  );
+}
+
+/** A wheel, a finger, or a press on the scroll bar means that the person looks somewhere else. */
+function useStopFollowing(ref: RefObject<HTMLElement | null>, setFollow: (on: boolean) => void) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const stop = () => setFollow(false);
+    const onPress = (e: Event) => e.target === el && stop();
+    el.addEventListener("wheel", stop, { passive: true });
+    el.addEventListener("touchmove", stop, { passive: true });
+    el.addEventListener("pointerdown", onPress);
+    return () => {
+      el.removeEventListener("wheel", stop);
+      el.removeEventListener("touchmove", stop);
+      el.removeEventListener("pointerdown", onPress);
+    };
+  }, [ref, setFollow]);
+}
+
+interface RowProps {
+  readonly i: number;
+  readonly line: Utterance;
+  readonly name: string;
+  readonly slot: number;
+  /** Whether another person begins here, so the name shows. */
+  readonly first: boolean;
+  readonly current: boolean;
+  readonly active: boolean;
+  readonly query: string;
+  readonly found: boolean;
+  readonly writing: boolean;
+  readonly onSave: (line: Utterance, text: string) => void;
+  readonly onClose: (i: number) => void;
+}
+
+/** One of up to thousands, so it has few elements and no handlers of its own: the list reads `data-do`. */
+const Row = memo(function Row({ i, line, name, slot, first, current, active, query, found, writing, onSave, onClose }: RowProps) {
+  return (
+    <li id={rowId(i)} data-line={i} tabIndex={active ? 0 : -1} aria-current={current || undefined} className={cx("line", first && "first", current && "current", found && "found")}>
+      <button type="button" className="time" data-do="play" tabIndex={-1} aria-label={`從 ${clock(line.start_ms)} 播放`}>
+        {clock(line.start_ms)}
+      </button>
+      <button type="button" className={`who dot-${slot}`} data-do="who" tabIndex={active ? 0 : -1} aria-label={`說話者：${name}`} title="換說話者或改名">
+        {name}
+      </button>
+      {writing ? (
+        <TextEditor label="這一句的文字" value={line.text} onSave={(text) => onSave(line, text)} onClose={() => onClose(i)} />
+      ) : (
+        <span className="said" data-do="play">
+          {query === "" ? line.text : pieces(line.text, query).map((p, k) => (p.hit ? <mark key={k}>{p.text}</mark> : p.text))}
+        </span>
+      )}
+      <button type="button" className="icon-btn line-more" data-do="more" tabIndex={active ? 0 : -1} aria-label="這一句的動作" />
+    </li>
+  );
+});
+
+function SearchBar({ onShow, query, onQuery, hits, at, onStep }: { readonly onShow: () => void; readonly query: string; readonly onQuery: (q: string) => void; readonly hits: number; readonly at: number; readonly onStep: (step: number) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  // Before the first paint, so the shortcut works from the moment the text is there.
+  useLayoutEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "f" || !hasCommandKey(e) || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      flushSync(onShow);
+      input.current?.focus();
+      input.current?.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onShow]);
+  return (
+    <div className="search" role="search">
+      <Search size={15} aria-hidden="true" />
+      <input
+        ref={input}
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        placeholder={`搜尋逐字稿（${COMMAND_KEY[OS]}F）`}
+        aria-label="搜尋逐字稿"
+        data-testid="search"
+        onKeyDown={(e) => {
+          if (composing(e)) return;
+          if (e.key === "Enter") onStep(e.shiftKey ? -1 : 1);
+          if (e.key === "Escape") onQuery("");
+        }}
+      />
+      {query.trim() !== "" && (
+        <>
+          <span className="quiet" data-testid="hits" role="status">
+            {hits === 0 ? "沒有找到" : `${at + 1} / ${hits}`}
+          </span>
+          <IconButton label="上一個" onClick={() => onStep(-1)} disabled={hits === 0}>
+            <ChevronUp size={16} />
+          </IconButton>
+          <IconButton label="下一個" onClick={() => onStep(1)} disabled={hits === 0}>
+            <ChevronDown size={16} />
+          </IconButton>
+          <IconButton label="清除搜尋" onClick={() => onQuery("")}>
+            <X size={16} />
+          </IconButton>
+        </>
+      )}
+    </div>
+  );
+}
+
+function RenameSpeaker({ speaker, onClose, onSave }: { readonly speaker: Speaker; readonly onClose: () => void; readonly onSave: (name: string) => void }) {
+  const [name, setName] = useState(speaker.name ?? "");
+  return (
+    <Dialog
+      title={`幫「${speakerName(speaker)}」改名`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button
+            look="main"
+            type="submit"
+            onClick={() => {
+              onSave(name);
+              onClose();
+            }}
+          >
+            儲存
+          </Button>
+        </>
+      }
+    >
+      <label className="field">
+        名稱
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder={speaker.label} autoFocus data-testid="speaker-name" />
+        <small>這個人說的每一句、待辦的負責人和心智圖都會一起改。</small>
+      </label>
+    </Dialog>
+  );
+}

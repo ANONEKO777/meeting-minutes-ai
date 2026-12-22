@@ -12,7 +12,7 @@
 ```
 
 - 錄音由 Tauri 的 Rust 端直接寫檔，後端只讀。後端當掉時錄音不會中斷。
-- 錄音分兩軌：`mic` 是使用者，`system` 是電腦播放的聲音。即時字幕用音軌分「我方」與「對方」，不在即時階段跑說話者分離。
+- 錄音分兩軌：`mic` 是使用者，`system` 是電腦播放的聲音。即時字幕用音軌分「我方」與「對方」，不在即時階段跑說話者分離。字幕一律由 CrispASR 執行，用的是同一個等級的逐字稿模型，不另外下載。
 - 錄音停止後跑完整流程，產出有說話者的逐字稿。即時字幕不當成最後的逐字稿。
 - 任何時候只有一個模型程序。即時字幕進行中，不開始其他工作。
 
@@ -25,6 +25,7 @@
 | `meeting.json` | `Meeting` | 後端 `MeetingStore` |
 | `mic.pcm`、`system.pcm` | 16 kHz、單聲道、s16le、無檔頭，只往後加。兩軌的第 0 個取樣是同一時刻，沒有聲音時補零 | Rust 錄音端 |
 | `recording.json` | `{"schema_version":1,"state":"recording"｜"stopped","dropped_ms":n}`，以換名方式覆寫 | Rust 錄音端 |
+| `source.json` | 匯入檔的路徑、大小與修改時間，只有匯入的會議才有 | 後端 `MeetingStore` |
 | `audio.wav` | 16 kHz 單聲道，播放與辨識共用 | 後端 AUDIO 步驟 |
 | `cache/<step>.json` | 每一步的結果，附輸入指紋。指紋相同就跳過 | 後端管線 |
 | `transcript.json` | `Transcript` | 後端 `MeetingStore` |
@@ -56,11 +57,13 @@
 | `GET /api/jobs/{id}/events` | SSE，見下 | core |
 | `POST /api/jobs/{id}/cancel` | | core |
 | `POST /api/live/{meeting id}/start`、`/stop` | 開始或停止即時字幕 | live |
-| `GET /api/live/{meeting id}/events` | SSE，`event: caption`，資料是 `LiveCaption` | live |
+| `GET /api/live/{meeting id}/events` | SSE，`event: caption`，資料是 `LiveCaption`。同一個 `id` 的新字幕取代舊的；`final` 而且文字是空的，表示那段不是語音，要移除。結束時送 `done`，中斷時送 `failed`，資料是 `{code,message}` | live |
 | `GET /api/setup` | 硬體、建議的設定檔、每個模型的大小、授權與狀態 | manager |
 | `POST /api/setup/downloads` | `{"ids":[...]}` → `{"job_id"}`，事件格式和工作相同 | manager |
 
-工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。
+工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。`done` 帶 `{"skipped":[步驟]}`，列出因為缺少元件而沒做的步驟；`failed` 帶 `{"error":{"code","message"}}`。沒做的步驟和失敗原因也會留在 `Meeting.last_run`，關掉 App 再打開還看得到；取消的工作不改它。
+
+會議內容的 `active_job` 是工作 id 或 null。修改說話者與逐字稿的請求都回傳整份 `Transcript`。有麥克風音軌時，`speaker_count` 包含使用者自己。`GET /api/setup` 的欄位以 `backend/api/setup.py` 為準，其中 `active_download` 是還沒結束的下載工作 id 或 null。對同一場會議再次呼叫 `/api/live/{id}/start` 會成功，因為頁面重新載入後要接回字幕。
 
 心智圖與發言時間統計由 `Transcript` 和 `Minutes` 推算，不另外存檔。
 
@@ -87,7 +90,26 @@ class MinutesWriter(Protocol):
 - 模型寫的決議、待辦、重點都要有 `evidence`，指向真實存在的 `Utterance`。沒有就丟掉。
 - 給人看的失敗一律丟 `AppError(code, 繁體中文訊息)`。
 
-## 5. 誰擁有哪些路徑
+## 5. 支援的平台
+
+三個平台都要能安裝、使用和線上更新。範圍沿用字幕專案（`docs/MACOS.md`、`docs/LINUX.md`）。
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| 範圍 | Windows 10 2004 以上，x64 | macOS 14 以上，Apple 晶片 | x86_64，glibc 2.35 以上 |
+| 推論 | CUDA，沒有顯示卡時用 CPU | Metal | Vulkan，沒有顯示卡時用 CPU |
+| 安裝檔 | NSIS | dmg | AppImage、deb |
+| 資料夾 | `%LOCALAPPDATA%` | `~/Library/Application Support` | `~/.local/share` |
+| 視窗 | WebView2 | WKWebView | WebKitGTK |
+| 結束子行程 | Job Object | 行程群組加監看父行程 | 行程群組加監看父行程 |
+| 錄電腦聲音 | WASAPI loopback、單一 App loopback | Core Audio process tap 或 ScreenCaptureKit | PipeWire 或 PulseAudio 的 monitor |
+| 錄音權限 | 系統的麥克風隱私設定 | 麥克風與系統錄音都要使用者允許 | 依桌面環境 |
+
+- 平台差異集中在少數檔案，用一個作業系統的值選擇分支，讓每個分支在任何一台電腦上都能測。其他程式碼不判斷平台。
+- 某個平台做不到的功能要明白告訴使用者，不能靜默失敗。
+- 在哪個平台實際跑過就寫哪個平台。只編譯過、只在 CI 跑過、沒跑過，三者分開寫。
+
+## 6. 誰擁有哪些路徑
 
 | 單位 | 可以寫的路徑 |
 | --- | --- |
@@ -97,7 +119,10 @@ class MinutesWriter(Protocol):
 | minutes | `backend/llm/`、`backend/minutes/`、`tests/minutes/` |
 | shell | `app/src-tauri/`（`crates/capture/` 除外） |
 | capture | `app/src-tauri/crates/capture/` |
+| capture-mac | `app/src-tauri/crates/capture/src/macos*`、對應的測試與範例 |
+| capture-linux | `app/src-tauri/crates/capture/src/linux*`、對應的測試與範例 |
 | ui | `app/` 其餘部分 |
+| build | `.github/`、`installer/`、`scripts/mac/`、`scripts/linux/`、`scripts/release/`、`tests/release/`、`THIRD-PARTY-NOTICES.md` |
 | m0-asr | `scripts/m0/asr/`、`docs/m0/asr.md` |
 | m0-diar | `scripts/m0/diar/`、`docs/m0/diarization.md` |
 
@@ -110,10 +135,18 @@ class MinutesWriter(Protocol):
 | 指令 | 結果 |
 | --- | --- |
 | `backend_info` | `{port, token}` |
+| `backend-ready` 事件 | 後端準備好或重新啟動了，資料同 `backend_info` |
+| `backend-failed` 事件 | 後端無法啟動，資料是 `{code,message}` |
 | `pick_audio_file` | 路徑或 null |
-| `save_file_as` | `{suggested_name, bytes}` 寫到使用者選的位置 |
-| `list_capture_sources` | `{microphones:[{id,name}], outputs:[{id,name}], apps:[{pid,name}]}` |
-| `start_capture` | `{folder, microphone: id｜null, system: {kind:"output",id}｜{kind:"app",pid}｜null}` |
-| `stop_capture` | `{duration_ms, dropped_ms}` |
+| `save_file_as` | `{suggested_name, bytes}` 寫到使用者選的位置，回傳路徑；使用者取消時是 null |
+| `open_data_folder` | 用系統的檔案管理員打開資料夾 |
+| `list_capture_sources` | `{microphone_access, output_access, app_access, microphones:[{id,name}], outputs:[{id,name}], apps:[{id,name,playing}]}`。`*_access` 是 `granted`、`permission_needed`、`permission_refused`、`unsupported` 其中之一。id 都是字串 |
+| `start_capture` | `{folder, microphone: id｜null, system: {kind:"output"｜"app", id}｜null}` |
+| `stop_capture` | `{duration_ms, dropped_ms, problem}`。`problem` 是 `{code,message}` 或 null，說明錄音為什麼提早結束；已寫入的部分會保留 |
+| `capture_status` | 進行中的錄音 `{folder, elapsed_ms, microphone, system}`，沒有在錄音時是 null。正在開始或停止、一秒內還不能確定時，錯誤是 `capture.changing`，頁面要稍後再問。頁面重新載入後用它找回錄音 |
+| `stop_and_close` | 停止錄音並關閉視窗，由關閉視窗時的對話框呼叫 |
 | `capture_levels` 事件 | `{mic, system}`，0 到 1，每 100 毫秒 |
-| `update_check`、`update_install` | 沿用字幕專案 |
+| `capture_notice` 事件 | 錄音繼續，但使用者該知道的事：`{kind:"lost",track}`、`{kind:"connected",track,name}`、`{kind:"interrupted",ms}` |
+| `capture_failed` 事件 | 錄音無法繼續，例如磁碟已滿。資料是錯誤的 `{code,message}`，已寫入的部分會保留 |
+| `update_check` | `{state:"upToDate"｜"notConfigured", current}` 或 `{state:"available", current, version, notes}`。`notConfigured` 表示這個版本沒有驗證更新用的公鑰 |
+| `update_install` | 下載並安裝找到的更新，成功時 App 會重新啟動；錄音中會拒絕 |
