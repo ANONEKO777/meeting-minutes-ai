@@ -116,6 +116,8 @@ class MinutesWriter(Protocol):
 | minutes | `backend/llm/`、`backend/minutes/`、`tests/minutes/` |
 | shell | `app/src-tauri/`（`crates/capture/` 除外） |
 | capture | `app/src-tauri/crates/capture/` |
+| capture-mac | `app/src-tauri/crates/capture/src/macos*`、對應的測試與範例 |
+| capture-linux | `app/src-tauri/crates/capture/src/linux*`、對應的測試與範例 |
 | ui | `app/` 其餘部分 |
 | build | `.github/`、`installer/`、`scripts/mac/`、`scripts/linux/`、`scripts/release/`、`tests/build/`、`THIRD-PARTY-NOTICES.md` |
 | m0-asr | `scripts/m0/asr/`、`docs/m0/asr.md` |
