@@ -6,13 +6,13 @@ This file lists what others wrote and this app carries. It covers what exists so
 
 ## FFmpeg (LGPL-2.1-or-later), inside the app on Windows, macOS and Linux
 
-The `ffmpeg` folder holds one program. The app starts it as a separate process to turn audio and video files into WAV.
+The `ffmpeg` folder holds `ffmpeg` and `ffprobe`. The app starts them as separate processes to turn audio and video files into WAV.
 
 - Copyright (c) the FFmpeg developers. The license text is in `ffmpeg/LICENSES.txt`.
 - Source: https://github.com/FFmpeg/FFmpeg at commit `8dca1586f468bfcbb78ae3ed618af1361d9f140a` (n8.1.3-27-g8dca1586f4), unchanged.
 - It is built without `--enable-gpl`, `--enable-nonfree` and `--enable-version3`, and links no external library. It has no video decoder and no encoder other than PCM. `ffmpeg/BUILD.txt` lists the options.
-- To build it again, or with your own changes, run `scripts/release/build_tools.py`. The pin is in `installer/tools.json`. You may replace the program in the `ffmpeg` folder with your own build.
-- The Windows program also contains parts of the mingw-w64 runtime (permissive licenses, text in `ffmpeg/LICENSES.txt`) and of libgcc (GPL-3.0-or-later with the GCC Runtime Library Exception, which permits this use).
+- To build it again, or with your own changes, run `scripts/release/build_tools.py`. The pin is in `installer/tools.json`. You may replace both programs with your own build. Set `MMAI_FFMPEG_DIR` to its folder, or put it in the `ffmpeg` folder.
+- The Windows programs also contain parts of the mingw-w64 runtime (permissive licenses, text in `ffmpeg/LICENSES.txt`) and of libgcc (GPL-3.0-or-later with the GCC Runtime Library Exception, which permits this use).
 
 ## whisper.cpp (MIT), inside the app on macOS and Linux
 

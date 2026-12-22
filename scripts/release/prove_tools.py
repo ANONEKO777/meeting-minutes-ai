@@ -88,28 +88,22 @@ def make_clips(out: Path) -> None:
     tone = ("-f", "lavfi", "-i", f"sine=frequency={TONE_HZ}:sample_rate=48000:duration={TONE_S}")
     for suffix, options in FORMATS.items():
         run("ffmpeg", "-y", "-v", "error", *tone, *options, out / f"tone.{suffix}")
+    run("ffmpeg", "-y", "-v", "error", *VIDEO, "-c:v", "libx264", out / "silent.mp4")
     run("espeak-ng", "-v", "en-us", "-s", "140", "-w", out / "speech.wav", SPEECH)
 
 
+def probe(ffprobe: Path, source: Path) -> dict[str, Any]:
+    """What backend/core/audio.py asks about a file before it reads it."""
+    shown = "stream=codec_type:format=duration"
+    question = ("-v", "error", "-select_streams", "a:0", "-show_entries", shown, "-of", "json")
+    return json.loads(run(ffprobe, *question, source))
+
+
 def decode(ffmpeg: Path, source: Path, target: Path) -> None:
-    """The way the app reads a file: 16 kHz, one channel, 16 bit."""
-    run(
-        ffmpeg,
-        "-nostdin",
-        "-v",
-        "error",
-        "-y",
-        "-i",
-        source,
-        "-vn",
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-c:a",
-        "pcm_s16le",
-        target,
-    )
+    """The way backend/core/audio.py reads a file: 16 kHz, one channel, 16 bit."""
+    quiet = ("-y", "-nostdin", "-v", "error")
+    sound = ("-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav")
+    run(ffmpeg, *quiet, "-i", source, *sound, target)
 
 
 def measure(path: Path) -> tuple[float, float]:
@@ -124,21 +118,25 @@ def measure(path: Path) -> tuple[float, float]:
     return len(samples) / 16000, crossings / 2
 
 
-def prove_ffmpeg(ffmpeg: Path, clips: Path, work: Path) -> None:
-    print(run(ffmpeg, "-version").splitlines()[0])
-    if "GNU Lesser General Public" not in run(ffmpeg, "-hide_banner", "-L"):
-        raise ProofError("ffmpeg does not say it is under the LGPL")
+def prove_ffmpeg(ffmpeg: Path, ffprobe: Path, clips: Path, work: Path) -> None:
+    for program in (ffmpeg, ffprobe):
+        print(run(program, "-version").splitlines()[0])
+        if "GNU Lesser General Public" not in run(program, "-hide_banner", "-L"):
+            raise ProofError(f"{program.name} does not say it is under the LGPL")
     folder = work / "會議 錄音"
     folder.mkdir()
     for suffix in FORMATS:
         source = folder / f"第一次會議（週一）.{suffix}"
         shutil.copyfile(clips / f"tone.{suffix}", source)
-        target = folder / f"聲音 {suffix}.wav"
+        stated = float(probe(ffprobe, source)["format"]["duration"])
+        target = folder / f".聲音 {suffix}.wav.tmp"
         decode(ffmpeg, source, target)
         seconds, pitch = measure(target)
-        print(f"decoded {suffix}: {seconds:.2f} s, {pitch:.0f} Hz")
-        if abs(seconds - TONE_S) > 0.15 or abs(pitch - TONE_HZ) > 5:
+        print(f"{suffix}: says {stated:.2f} s, gave {seconds:.2f} s of {pitch:.0f} Hz")
+        if max(abs(stated - TONE_S), abs(seconds - TONE_S)) > 0.15 or abs(pitch - TONE_HZ) > 5:
             raise ProofError(f"the {suffix} clip should give {TONE_S} s of {TONE_HZ} Hz")
+    if probe(ffprobe, clips / "silent.mp4").get("streams"):
+        raise ProofError("ffprobe found sound in a video that has none")
 
 
 def require_words(text: str, program: str) -> None:
@@ -225,9 +223,10 @@ def prove_server(
 def prove(tools: Path, clips: Path, models: Path) -> None:
     pins = load_pins()
     [ffmpeg] = (tools / "ffmpeg").glob("ffmpeg*")
+    [ffprobe] = (tools / "ffmpeg").glob("ffprobe*")
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
-        prove_ffmpeg(ffmpeg, clips, work)
+        prove_ffmpeg(ffmpeg, ffprobe, clips, work)
         present = [item for item in RUNS if (tools / "runtimes" / item[0]).is_dir()]
         if not present:
             print("no whisper.cpp among these programs")

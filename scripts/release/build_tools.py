@@ -4,13 +4,13 @@
     python scripts/release/build_tools.py linux       on Ubuntu 22.04
     python scripts/release/build_tools.py macos       on an Apple-silicon Mac
 
-installer/tools.json has the pins. FFmpeg only turns audio and video files into WAV: one LGPL
-program, with no other library than the C runtime linked in.
+installer/tools.json has the pins. FFmpeg only turns audio and video files into WAV: two LGPL
+programs, with no other library than the C runtime linked in.
 Windows gets no whisper.cpp from here: the app downloads the official build after install.
 
 The result is `installer/build/tools/<target>/`:
 
-    ffmpeg/                 ffmpeg, LICENSES.txt, BUILD.txt
+    ffmpeg/                 ffmpeg, ffprobe, LICENSES.txt, BUILD.txt
     runtimes/<runtime>/     whisper-cli, whisper-server, their libraries, LICENSES.txt, BUILD.txt
 
 Every run ends by checking what is there, also when it was built before. A program that asks for a
@@ -43,6 +43,7 @@ MACOS_METAL = "whispercpp-b5454-macos-metal"
 LINUX_VULKAN = "whispercpp-b5454-linux-vulkan"
 LINUX_CPU = "whispercpp-b5454-linux-cpu"
 VULKAN_LIBRARY = "libggml-vulkan.so"
+FFMPEG_PROGRAMS = ("ffmpeg", "ffprobe")
 WHISPER_PROGRAMS = ("whisper-cli", "whisper-server")
 
 SYSTEM_LIBRARIES = {
@@ -218,7 +219,6 @@ def ffmpeg_flags(pins: Pins, target: str) -> list[str]:
         "--disable-avdevice",
         "--disable-swscale",
         "--disable-ffplay",
-        "--disable-ffprobe",
         *(f"--enable-{kind}={','.join(names)}" for kind, names in pins.ffmpeg_parts.items()),
     ]
 
@@ -228,7 +228,7 @@ def build_ffmpeg(pins: Pins, target: str, work: Path, out: Path) -> None:
     # A shallow checkout has no tag to read the version from.
     (tree / "VERSION").write_text(pins.ffmpeg.version + "\n", encoding="utf-8")
     flags = ffmpeg_flags(pins, target)
-    name = "ffmpeg.exe" if target == "windows" else "ffmpeg"
+    names = [f"{name}.exe" if target == "windows" else name for name in FFMPEG_PROGRAMS]
     env = clean_env(pins)
     try:
         run("./configure", *flags, cwd=tree, env=env)
@@ -236,15 +236,16 @@ def build_ffmpeg(pins: Pins, target: str, work: Path, out: Path) -> None:
         log = tree / "ffbuild" / "config.log"
         print(log.read_text(errors="replace")[-6000:] if log.is_file() else "no config.log")
         raise
-    run("make", f"-j{os.cpu_count()}", name, cwd=tree, env=env)
+    run("make", f"-j{os.cpu_count()}", *names, cwd=tree, env=env)
     out.mkdir(parents=True)
-    shutil.copy2(tree / name, out / name)
+    for name in names:
+        shutil.copy2(tree / name, out / name)
     notices = [
         section(f"FFmpeg {pins.ffmpeg.version}, {pins.ffmpeg.license}", tree / file)
         for file in ("LICENSE.md", "COPYING.LGPLv2.1")
     ]
     if target == "windows":
-        notices.append(section("The mingw-w64 runtime, linked into ffmpeg.exe", MINGW_NOTICE))
+        notices.append(section("The mingw-w64 runtime, linked into both programs", MINGW_NOTICE))
     write_records(out, pins.ffmpeg, notices, flags)
 
 
