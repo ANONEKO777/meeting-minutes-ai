@@ -70,15 +70,11 @@ jobs:
       - name: ruff format
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run ruff format --check . tests/build
-      # scripts/model_slot.py is for the Windows development computer, and only passes there.
+      # Each platform's branch is picked by a value and not by sys.platform (docs/SPEC.md section 5),
+      # so pyright reads all of them everywhere, and it knows the Windows names only as Windows.
       - name: pyright
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            uv run pyright
-          else
-            git ls-files '*.py' ':!scripts/model_slot.py' | xargs uv run pyright
-          fi
+        run: uv run pyright --pythonplatform Windows
       - name: pytest
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run pytest -o "norecursedirs=.*"
