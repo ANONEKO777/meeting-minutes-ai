@@ -86,13 +86,16 @@ def tally(window: Window, pieces: Sequence[Piece], outcomes: Sequence[Outcome]) 
     return list(blocks.values())
 
 
-def score(name: str, corpora: Sequence[str]) -> dict[str, list[Block]]:
+def score(
+    heard: dict[str, list[Heard]], inputs: set[str], corpora: Sequence[str]
+) -> dict[str, list[Block]]:
     """The blocks of each kind of input, scored with and without fillers."""
-    heard: dict[str, list[Heard]] = load_heard(name)
     result: dict[str, list[Block]] = {}
     for window in load_windows(corpora):
         for kind in window.kinds:
-            text = "".join(h.text for h in heard.get(f"{window.id}.{kind}", []))
+            if f"{window.id}.{kind}" not in inputs:
+                continue
+            text = "".join(h.text for h in heard[f"{window.id}.{kind}"])
             for label, form in (("", normal), ("-fillers", without_fillers)):
                 pieces = pieces_of(window, form)
                 blocks = tally(window, pieces, align(pieces, form(text)))
@@ -140,8 +143,11 @@ def main() -> int:
     parser.add_argument("--against")
     parser.add_argument("--corpora", nargs="*", default=[])
     options = parser.parse_args()
-    scores = {name: score(name, options.corpora) for name in options.names}
+    runs = {name: load_heard(name) for name in options.names}
+    shared = set[str].intersection(*(set(heard) for heard in runs.values()))
+    scores = {name: score(heard, shared, options.corpora) for name, heard in runs.items()}
     inputs = list(next(iter(scores.values())))
+    print(f"{len(shared)} inputs that every run has: {' '.join(sorted(shared))}\n")
     print("| input | run | chars | CER | sub | del | ins | single | overlap | clean utterances |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for key in inputs:

@@ -11,6 +11,7 @@ import json
 import re
 import statistics
 import subprocess
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -41,6 +42,7 @@ class Config:
 
 CONFIGS = {
     "whisper": Config("whisper", WHISPER_TURBO),
+    "whisper-served": Config("whisper-server", WHISPER_TURBO),
     "whisper-pause": Config("whisper", WHISPER_TURBO, plan="pause"),
     "whisper-whole": Config("whisper", WHISPER_TURBO, plan="whole"),
     "whisper-cpu": Config("whisper", WHISPER_TURBO, cpu=True),
@@ -56,12 +58,15 @@ CONFIGS = {
 
 
 def command(config: Config, names: list[str], terms: str | None) -> list[str]:
+    if config.engine == "whisper-server":
+        script = Path(__file__).with_name("served.py")
+        return [sys.executable, str(script), "8178", terms or "", *names]
     if config.engine == "whisper":
+        if terms:
+            raise ValueError("whisper-cli garbles a Chinese prompt on Windows: use whisper-served")
         line = [str(WHISPER), "-m", str(config.model), "-l", "zh", "-ojf"]
         if config.cpu:
             line += ["-ng", "-t", "8"]
-        if terms:
-            line += ["--prompt", terms, "--carry-initial-prompt"]
     else:
         line = [str(CRISPASR), "--backend", "qwen3", "-m", str(config.model), "-l", "zh", "-ojf"]
         if config.aligner:
@@ -81,6 +86,10 @@ def command(config: Config, names: list[str], terms: str | None) -> list[str]:
 class Cost:
     wall_s: float
     host_peak_mib: float
+    """Peak working set. For CrispASR most of it is the model file, mapped only while it loads."""
+    free_drop_mib: float
+    """How far the computer's free memory fell below where it was before the start."""
+    free_drop_mean_mib: float
     gpu_baseline_mib: int
     gpu_peak_mib: int
     gpu_load_pct: float
@@ -102,6 +111,21 @@ def _host_peak_mib(process: subprocess.Popen[bytes]) -> float:
     handle = wintypes.HANDLE(int(getattr(process, "_handle")))  # noqa: B009
     ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
     return counters.peak_ws / 2**20
+
+
+class _Memory(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_ulong),
+        ("load", ctypes.c_ulong),
+        *[(name, ctypes.c_ulonglong) for name in ("total", "available", "a", "b", "c", "d", "e")],
+    ]
+
+
+def _free_mib() -> float:
+    state = _Memory()
+    state.length = ctypes.sizeof(state)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state))
+    return state.available / 2**20
 
 
 _QUERY = ["nvidia-smi", "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"]
@@ -128,10 +152,15 @@ def run(line: list[str], folder: Path) -> Cost:
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    free_before = _free_mib()
     with (folder / "stderr.txt").open("wb") as log:
         started = time.perf_counter()
         process = subprocess.Popen(line, cwd=folder, stdout=subprocess.DEVNULL, stderr=log)
-        code = process.wait()
+        free: list[float] = []
+        while process.poll() is None:
+            free.append(_free_mib())
+            time.sleep(0.1)
+        code = process.returncode
         wall = time.perf_counter() - started
     sampler.terminate()
     reader.join(5)
@@ -141,6 +170,8 @@ def run(line: list[str], folder: Path) -> Cost:
     return Cost(
         wall,
         _host_peak_mib(process),
+        free_before - min(free),
+        free_before - statistics.fmean(free),
         baseline,
         max(used for used, _ in samples),
         statistics.fmean(load for _, load in samples),

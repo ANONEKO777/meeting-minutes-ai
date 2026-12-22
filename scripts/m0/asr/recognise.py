@@ -1,7 +1,10 @@
 """Recognise every window with one configuration and keep the text and its times.
 
-    python scripts/model_slot.py --need-gb 6 -- uv run python scripts/m0/asr/recognise.py qwen
-    ... recognise.py qwen --terms own --corpora alimeeting
+    sh scripts/m0/asr/run.sh 2.7 alimeeting qwen
+    sh scripts/m0/asr/run.sh 0.7 synthetic whisper --terms own
+
+A call does two inputs, keeps them and says whether more are left, so no run holds the model slot
+for long and a stopped one goes on where it was.
 
 `--terms own` gives the engine the meeting's own term list in Simplified characters, `own-tw` the
 same in Traditional ones, and `other` the list of another meeting, which shows what a wrong list
@@ -15,14 +18,17 @@ import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from chunks import PLANS, Chunk, speech_probs
 from common import (
     OUT,
+    RUNS,
     TERMS,
     Heard,
     Window,
     input_wav,
+    load_heard,
     load_windows,
     read_json,
     read_wav,
@@ -32,19 +38,18 @@ from common import (
 from engines import CONFIGS, command, parse, run
 from normal import convert
 
-PER_CALL = 700
+MORE = 10
+"""Exit code: some inputs are done and kept, others are left for the next call."""
 
 
-def cut(windows: list[Window], plan: str, folder: Path) -> list[tuple[str, str, Chunk]]:
-    pieces: list[tuple[str, str, Chunk]] = []
-    for window in windows:
-        for kind in window.kinds:
-            wav = input_wav(window, kind)
-            samples = read_wav(wav)
-            for start, end in PLANS[plan](speech_probs(wav), len(samples) // 16):
-                name = f"c{len(pieces):04d}"
-                write_wav(folder / f"{name}.wav", samples[start * 16 : end * 16])
-                pieces.append((f"{window.id}.{kind}", name, (start, end)))
+def cut(window: Window, kind: str, plan: str, folder: Path) -> list[tuple[str, Chunk]]:
+    wav = input_wav(window, kind)
+    samples = read_wav(wav)
+    pieces: list[tuple[str, Chunk]] = []
+    for start, end in PLANS[plan](speech_probs(wav), len(samples) // 16):
+        name = f"{window.id}.{kind}.{len(pieces):03d}"
+        write_wav(folder / f"{name}.wav", samples[start * 16 : end * 16])
+        pieces.append((name, (start, end)))
     return pieces
 
 
@@ -60,46 +65,44 @@ def terms_of(windows: list[Window], window: Window, whose: str | None) -> str | 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("corpus")
     parser.add_argument("config", choices=CONFIGS)
-    parser.add_argument("--corpora", nargs="*", default=[])
     parser.add_argument("--terms", choices=("own", "own-tw", "other"))
-    parser.add_argument("--name")
+    parser.add_argument("--at-once", type=int, default=2, help="inputs in one call")
     options = parser.parse_args()
     config = CONFIGS[options.config]
-    windows = load_windows(options.corpora)
-    name = options.name or options.config + (f"+{options.terms}" if options.terms else "")
+    windows = load_windows([options.corpus])
+    name = f"{options.corpus}-{options.config}" + (f"+{options.terms}" if options.terms else "")
+    path = RUNS / f"{name}.json"
 
-    OUT.mkdir(parents=True, exist_ok=True)
-    heard: dict[str, list[Heard]] = {}
-    costs: list[dict[str, object]] = []
-    audio_ms = 0
+    heard: dict[str, list[Heard]] = load_heard(name) if path.exists() else {}
+    kept: dict[str, Any] = read_json(path) if path.exists() else {"audio_ms": 0, "costs": []}
+    left = [(w, k) for w in windows for k in w.kinds if f"{w.id}.{k}" not in heard]
+    now = left[: options.at_once]
+    # One program for each term list, and one for all the inputs when there is none.
+    groups = [[item] for item in now] if options.terms else [now]
     with tempfile.TemporaryDirectory(prefix="run-", dir=OUT) as raw_folder:
         folder = Path(raw_folder)
-        pieces = cut(windows, config.plan, folder)
-        audio_ms = sum(end - start for _, _, (start, end) in pieces)
-        groups: list[tuple[str | None, list[tuple[str, str, Chunk]]]] = [(None, pieces)]
-        if options.terms:
-            groups = [
-                (
-                    terms_of(windows, w, options.terms),
-                    [p for p in pieces if p[0].rsplit(".", 1)[0] == w.id],
-                )
-                for w in windows
+        for group in groups if now else []:
+            pieces = [
+                (f"{w.id}.{k}", piece, chunk)
+                for w, k in group
+                for piece, chunk in cut(w, k, config.plan, folder)
             ]
-        for terms, group in groups:
-            for i in range(0, len(group), PER_CALL):
-                batch = group[i : i + PER_CALL]
-                cost = run(command(config, [n for _, n, _ in batch], terms), folder)
-                costs.append(asdict(cost))
-                for key, piece, (start, _) in batch:
-                    heard.setdefault(key, []).extend(parse(folder / f"{piece}.json", start))
-    wall = sum(float(str(c["wall_s"])) for c in costs)
-    save_run(name, {"config": options.config, "audio_ms": audio_ms, "costs": costs}, heard)
-    print(f"{name}: {len(pieces)} chunks, {audio_ms / 1000:.0f} s sent, {wall:.1f} s wall")
-    for cost in costs:
-        if cost["complaints"]:
-            print("  ", cost["complaints"])
-    return 0
+            terms = terms_of(windows, group[0][0], options.terms)
+            cost = run(command(config, [piece for _, piece, _ in pieces], terms), folder)
+            for key, piece, (start, end) in pieces:
+                heard.setdefault(key, []).extend(parse(folder / f"{piece}.json", start))
+                kept["audio_ms"] += end - start
+            kept["costs"].append(asdict(cost))
+            print(
+                f"{name}: {len(pieces)} chunks in {cost.wall_s:.0f} s, free memory fell by "
+                f"{cost.free_drop_mib:.0f} MiB at most, {cost.free_drop_mean_mib:.0f} on average"
+            )
+            if cost.complaints:
+                print("  ", cost.complaints)
+    save_run(name, {"config": options.config, **kept}, heard)
+    return MORE if len(left) > len(now) else 0
 
 
 if __name__ == "__main__":

@@ -6,9 +6,10 @@ The rule, the same for every meeting: the ten minutes that start at 5:00. Each e
 to the first moment when nobody speaks for 200 ms, so no reference utterance is cut. A meeting
 that is too short gives its last ten minutes. AliMeeting gives two inputs: `far` is channel 1 of
 the table array, `mix` is the sum of all headsets, scaled down only when the sum would clip.
-AISHELL-4 has no headsets, so it gives `far` only. Every input is raised by one gain until its loud
-frames (95th percentile) reach -20 dBFS: without that, silero-vad misses most of a quiet table
-recording. A louder input is left alone.
+AISHELL-4 gives every other meeting of its test set in order of name, and only `far`, because it
+has no headsets. Every input is raised by one gain until its loud frames (95th percentile) reach
+-20 dBFS: without that, silero-vad misses most of a quiet table recording. A louder input is left
+alone.
 """
 
 from __future__ import annotations
@@ -109,7 +110,7 @@ def alimeeting(root: Path) -> list[Window]:
 
 def aishell4(root: Path) -> list[Window]:
     windows: list[Window] = []
-    for grid in sorted(root.rglob("TextGrid/*.TextGrid")):
+    for grid in sorted(root.rglob("TextGrid/*.TextGrid"))[::2]:
         audio = next(root.rglob(f"wav/{grid.stem}.*"))
         windows.append(cut(grid.stem, "aishell4", read_textgrid(grid), audio, []))
     return windows
