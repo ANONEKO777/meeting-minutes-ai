@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -11,6 +12,7 @@ from typing import Any, TypeVar
 from backend.core.model import SpeakerId, Utterance, UtteranceId
 from backend.llm.client import Chat, Message, ReplyError, ask
 from backend.minutes.blocks import NOBODY, Block, Names
+from backend.minutes.figures import figures, unsaid
 from backend.minutes.wording import pairs, tidy
 
 log = logging.getLogger(__name__)
@@ -81,7 +83,9 @@ _SYSTEM = """你是細心的會議紀錄員，使用台灣的繁體中文和台�
 _NOTES_TASK = """任務：整理這一段談了什麼。
 
 topics：依時間順序列出主題，每個主題有 12 個字以內的標題，和 1 到 4 個重點。
-重點直接寫內容，要有具體的事實、數字和理由，把來回的問答合成一句。數字照抄逐字稿的寫法。
+先在 quote 照抄最能說明這個重點的一句話，再寫 text。
+text 用原話的字詞縮短成一句，不要換句話說，數字照抄原話的寫法。
+原話沒有說到的比較、原因、影響和結論都不能加。
 不要寫成「某某詢問」「某某表示」。寒暄和玩笑不要寫。
 
 open_questions：談到了，但到這一段結束都沒有答案的事，例如「再想想」「下次再談」「問過才決定」。
@@ -147,7 +151,7 @@ def _evidence(count: int) -> dict[str, Any]:
 def _notes_schema(count: int) -> dict[str, Any]:
     evidence = _evidence(count)
     return _object(
-        topics=_rows(8, title=_TEXT, points=_rows(5, text=_TEXT, evidence=evidence)),
+        topics=_rows(8, title=_TEXT, points=_rows(5, quote=_TEXT, evidence=evidence, text=_TEXT)),
         open_questions=_rows(8, quote=_TEXT, evidence=evidence, text=_TEXT),
         terms=_rows(15, text=_TEXT, kind={"enum": list(_TERM_KINDS)}),
     )
@@ -191,6 +195,13 @@ def _messages(block: Block, names: Names, task: str) -> tuple[Message, ...]:
         Message(role="system", content=_SYSTEM),
         Message(role="user", content="\n".join(parts)),
     )
+
+
+_DENIAL = re.compile(r"不(?!過|同|錯|斷)|沒|無|未(?!來)|別(?!人|的|家)")
+
+
+def _denies(text: str) -> bool:
+    return bool(_DENIAL.search(text))
 
 
 class _Reader:
@@ -262,11 +273,39 @@ class _Reader:
             before = range(first - 1, max(0, first - 1 - _SUBJECT_REACH), -1)
             subject = next((n for n in before if self._speaks_of(text, n)), None)
             numbers = {subject, *numbers} if subject else set[int]()
+        numbers = self._with_figures(text, numbers)
         lines = [shown[n - 1] for n in sorted(numbers)]
         if not (text and any(line.id in self._new for line in lines)):
             log.info("left out an item without support")
             return []
+        if _denies(text) and not _denies(self._said(numbers, 2)):
+            log.info("left out an item that denies what nobody denied")
+            return []
         return lines
+
+    def _with_figures(self, text: str, numbers: set[int]) -> set[int]:
+        """`numbers` with the nearest lines that say the figures `numbers` lacks. None at all when
+        a figure of `text` is nowhere in the block."""
+        if not numbers:
+            return numbers
+        for figure in unsaid(text, self._said(numbers)):
+            holding = [
+                n
+                for n, line in enumerate(self._shown, 1)
+                if figure in figures(line.text) or figure / 10_000 in figures(line.text)
+            ]
+            if not holding:
+                log.info("left out an item with a figure nobody said")
+                return set()
+            numbers = {*numbers, min(holding, key=lambda n: min(abs(n - m) for m in numbers))}
+        return numbers
+
+    def _said(self, numbers: set[int], around: int = 0) -> str:
+        return "\n".join(
+            self._shown[n - 1].text
+            for n in range(1, len(self._shown) + 1)
+            if any(abs(n - m) <= around for m in numbers)
+        )
 
     def _speaks_of(self, text: str, number: int) -> bool:
         return bool(pairs(text) & pairs(self._names.said(self._shown[number - 1])))
