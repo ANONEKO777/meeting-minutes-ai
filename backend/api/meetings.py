@@ -27,6 +27,7 @@ from backend.core.store import Source
 
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
+NewId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 People = Annotated[int, Field(ge=1, le=50, strict=True)]
 
 
@@ -68,6 +69,12 @@ class MergeBody(Body):
 class UtteranceBody(Body):
     text: Words = ""
     speaker_id: str | None = None
+
+
+class SplitBody(Body):
+    at: Annotated[int, Field(ge=0, strict=True)]
+    """How many characters of the text go to the first half."""
+    new_id: NewId
 
 
 async def _raw(request: Request) -> bytes:
@@ -201,6 +208,21 @@ def router(services: Services) -> APIRouter:
                 speaker=(body.speaker_id,) if "speaker_id" in given else None,
             ),
         )
+
+    @routes.post("/{meeting_id}/utterances/{utterance_id}/split")
+    def split(meeting_id: str, utterance_id: str, body: SplitBody) -> Any:
+        store.folder(meeting_id)
+        idle(meeting_id)
+        with store.locked():
+            cut = edit_transcript(
+                meeting_id,
+                lambda old: edits.split_utterance(old, utterance_id, body.at, body.new_id),
+            )
+            # The transcript first: evidence never names a line that is not there yet.
+            if (minutes := store.minutes(meeting_id)) is not None:
+                cited = edits.cite_both_halves(minutes, utterance_id, body.new_id)
+                store.update_minutes(meeting_id, lambda _: cited)
+            return cut
 
     @routes.put("/{meeting_id}/minutes")
     def write_minutes(meeting_id: str, data: Annotated[bytes, Depends(_raw)]) -> Any:

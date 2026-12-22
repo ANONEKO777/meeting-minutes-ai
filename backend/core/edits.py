@@ -18,6 +18,7 @@ from backend.core.model import (
     Term,
     Transcript,
     Utterance,
+    UtteranceId,
 )
 
 Item = TypeVar("Item", Note, ActionItem)
@@ -25,6 +26,10 @@ Item = TypeVar("Item", Note, ActionItem)
 
 def _no_speaker() -> AppError:
     return AppError("speaker_not_found", "找不到這位說話者。", status=404)
+
+
+def _no_utterance() -> AppError:
+    return AppError("utterance_not_found", "找不到這句話。", status=404)
 
 
 def rename_speaker(transcript: Transcript, speaker_id: str, name: str | None) -> Transcript:
@@ -78,7 +83,7 @@ def edit_utterance(
 ) -> Transcript:
     """`speaker` is a tuple of one, because None inside it means nobody and None means no change."""
     if all(u.id != utterance_id for u in transcript.utterances):
-        raise AppError("utterance_not_found", "找不到這句話。", status=404)
+        raise _no_utterance()
     if speaker is not None and speaker[0] is not None:
         if all(s.id != speaker[0] for s in transcript.speakers):
             raise _no_speaker()
@@ -92,6 +97,53 @@ def edit_utterance(
     return replace(
         transcript,
         utterances=tuple(changed(u) if u.id == utterance_id else u for u in transcript.utterances),
+    )
+
+
+def split_utterance(transcript: Transcript, utterance_id: str, at: int, new_id: str) -> Transcript:
+    """The line cut after `at` characters. The first half keeps the id, the second takes `new_id`.
+    Both are the person's. Asking again with the same `new_id` changes nothing."""
+    line = next((u for u in transcript.utterances if u.id == utterance_id), None)
+    if line is None:
+        raise _no_utterance()
+    if any(u.id == new_id for u in transcript.utterances):
+        return transcript
+    halves = line.text[:at].strip(), line.text[at:].strip()
+    if not all(any(char.isalnum() for char in half) for half in halves):
+        raise AppError(
+            "nothing_to_split",
+            "切開的位置前後都要有字。請把游標移到另一個人開始說話的地方。",
+            status=422,
+        )
+    cut_ms = line.start_ms + (line.end_ms - line.start_ms) * at // len(line.text)
+    first = replace(line, end_ms=cut_ms, text=halves[0], origin=Origin.USER)
+    second = replace(first, id=UtteranceId(new_id), start_ms=cut_ms, end_ms=line.end_ms)
+    second = replace(second, text=halves[1])
+    rest = (u for u in transcript.utterances if u is not line)
+    # By time again, because a line of the other track may begin before the second half does.
+    ordered = sorted((*rest, first, second), key=lambda u: (u.start_ms, u.end_ms))
+    return replace(transcript, utterances=tuple(ordered))
+
+
+def cite_both_halves(minutes: Minutes, first: str, second: str) -> Minutes:
+    """What pointed at the line that was cut points at both halves, because nobody can tell which
+    of them it was about."""
+
+    def cited(items: tuple[Item, ...]) -> tuple[Item, ...]:
+        return tuple(replace(item, evidence=halves(item.evidence)) for item in items)
+
+    def halves(evidence: tuple[UtteranceId, ...]) -> tuple[UtteranceId, ...]:
+        if first not in evidence or second in evidence:
+            return evidence
+        after = evidence.index(UtteranceId(first)) + 1
+        return (*evidence[:after], UtteranceId(second), *evidence[after:])
+
+    return replace(
+        minutes,
+        chapters=tuple(replace(c, points=cited(c.points)) for c in minutes.chapters),
+        decisions=cited(minutes.decisions),
+        action_items=cited(minutes.action_items),
+        open_questions=cited(minutes.open_questions),
     )
 
 

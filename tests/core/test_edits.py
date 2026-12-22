@@ -113,6 +113,125 @@ def test_changing_who_said_it(tmp_path: Path) -> None:
         assert api.error("PATCH", at, {"speaker_id": "s9"}) == (404, "speaker_not_found")
 
 
+TWO_PEOPLE = {Track.MIX: [(0, 2000, "先補文件好我來寫。"), (2000, 4000, "下週三交。")]}
+
+
+def test_a_line_is_cut_in_two_and_each_half_has_its_own_speaker(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        line, after = utterances(api, meeting)
+        at = f"/meetings/{meeting}/utterances"
+        cut = api.call("POST", f"{at}/{line['id']}/split", {"at": 4, "new_id": "half"})
+        first = {**line, "end_ms": 888, "text": "先補文件", "origin": "user"}
+        second = {**first, "id": "half", "start_ms": 888, "end_ms": 2000, "text": "好我來寫。"}
+        assert cut["utterances"] == [first, second, after]
+        api.call("PATCH", f"{at}/half", {"speaker_id": "s2"})
+        assert api.lines(meeting)[:2] == [("說話者 1", "先補文件"), ("說話者 2", "好我來寫。")]
+
+
+def test_asking_twice_cuts_once(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        at = f"/meetings/{meeting}/utterances/{utterances(api, meeting)[0]['id']}/split"
+        api.call("POST", at, {"at": 4, "new_id": "half"})
+        once = api.detail(meeting)
+        api.call("POST", at, {"at": 4, "new_id": "half"})
+        assert api.detail(meeting) == once
+        again = api.error("POST", at, {"at": 4, "new_id": "other"})
+        assert again == (422, "nothing_to_split")
+        assert api.detail(meeting) == once
+
+
+@pytest.mark.parametrize("at", [0, 8, 9, 99])
+def test_a_cut_with_no_words_on_one_side_is_refused(tmp_path: Path, at: int) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        before = api.detail(meeting)
+        lines = f"/meetings/{meeting}/utterances"
+        body = {"at": at, "new_id": "half"}
+        first = before["transcript"]["utterances"][0]["id"]
+        assert api.error("POST", f"{lines}/{first}/split", body) == (422, "nothing_to_split")
+        assert api.error("POST", f"{lines}/gone/split", body) == (404, "utterance_not_found")
+        assert api.detail(meeting) == before
+
+
+def test_what_pointed_at_a_cut_line_points_at_both_halves(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines(said=TWO_PEOPLE)) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        first, last = (u["id"] for u in utterances(api, meeting))
+        minutes = api.detail(meeting)["minutes"]
+        note = {"id": "n", "text": "文件", "evidence": [first, last], "origin": "user"}
+        action = {"owner": None, "owner_text": None, "due": None, "status": "open"}
+        minutes["open_questions"] = [note, {**note, "id": "q2", "evidence": [last]}]
+        minutes["action_items"] = [{**note, **action}]
+        chapter = {"id": "c", "title": "文件", "start_ms": 0, "end_ms": 4000}
+        minutes["chapters"] = [{**chapter, "points": [note]}]
+        api.call("PUT", f"/meetings/{meeting}/minutes", minutes)
+
+        body = {"at": 4, "new_id": "half"}
+        api.call("POST", f"/meetings/{meeting}/utterances/{first}/split", body)
+        now = api.detail(meeting)["minutes"]
+        both = [first, "half", last]
+        assert [q["evidence"] for q in now["open_questions"]] == [both, [last]]
+        assert now["action_items"][0]["evidence"] == both
+        assert now["chapters"][0]["points"][0]["evidence"] == both
+        assert now["decisions"][0]["evidence"] == [first, "half"]
+        assert now["decisions"][0]["origin"] == "model"
+        assert api.call("PUT", f"/meetings/{meeting}/minutes", now) == now
+
+
+@pytest.mark.parametrize("step", list(Step))
+def test_a_cut_survives_a_rerun_from_any_step(tmp_path: Path, step: Step) -> None:
+    engines = FakeEngines(said=TWO_PEOPLE)
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        at = f"/meetings/{meeting}/utterances"
+        first = utterances(api, meeting)[0]["id"]
+        api.call("POST", f"{at}/{first}/split", {"at": 4, "new_id": "half"})
+        api.call("PATCH", f"{at}/half", {"speaker_id": "s2"})
+        halves = utterances(api, meeting)[:2]
+
+        engines.said = {Track.MIX: [(0, 2100, "先補文件，好，我來寫。"), (2100, 4000, "週三交。")]}
+        engines.voices = [(0, 900, "X"), (900, 2000, "Y"), (2000, 4000, "X")]
+        assert api.process(meeting, from_step=step.value)[0] == "done"
+        now = utterances(api, meeting)
+        assert now[:2] == halves
+        assert len(now) == 3
+
+
+def test_a_cut_keeps_the_lines_of_both_tracks_in_the_order_of_time(tmp_path: Path) -> None:
+    engines = FakeEngines(
+        said={Track.MIC: [(0, 4000, "我先說完換你說。")], Track.SYSTEM: [(1000, 1500, "嗯。")]},
+        voices=[(1000, 1500, "A")],
+    )
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.recorded(tone(4000), tone(4000))
+        api.process(meeting)
+        line = utterances(api, meeting)[0]["id"]
+        body = {"at": 4, "new_id": "half"}
+        api.call("POST", f"/meetings/{meeting}/utterances/{line}/split", body)
+        assert [text for _, text in api.lines(meeting)] == ["我先說完", "嗯。", "換你說。"]
+
+
+def test_a_line_is_not_cut_while_the_minutes_are_written(tmp_path: Path) -> None:
+    engines = FakeEngines(said=TWO_PEOPLE, block="minutes")
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.imported(tmp_path)
+        job = api.call("POST", f"/meetings/{meeting}/process")["job_id"]
+        assert engines.blocked.wait(10)
+        line = utterances(api, meeting)[0]["id"]
+        at = f"/meetings/{meeting}/utterances/{line}/split"
+        assert api.error("POST", at, {"at": 4, "new_id": "half"}) == (409, "meeting_busy")
+        engines.release.set()
+        assert api.events(job)[-1][0] == "done"
+        assert len(utterances(api, meeting)) == 2
+
+
 def test_saved_minutes_mark_only_what_the_person_changed(tmp_path: Path) -> None:
     with running(tmp_path / "data", FakeEngines()) as api:
         meeting = api.imported(tmp_path)
