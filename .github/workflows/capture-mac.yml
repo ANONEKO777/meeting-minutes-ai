@@ -1,0 +1,36 @@
+# Temporary: finds out what a hosted Mac lets the capture crate do.
+name: capture-mac
+on:
+  push:
+    branches: [capture-mac]
+permissions:
+  contents: read
+concurrency:
+  group: capture-mac
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Headers
+        run: |
+          sw_vers; csrutil status; xcrun --show-sdk-version; ls /Applications | grep Xcode
+          H=$(xcrun --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers
+          grep -n "14\.\|15\.\|26\.\|27\." $H/AudioHardwareTapping.h $H/CATapDescription.h
+          grep -n -B12 'kAudioAggregateDeviceTapAutoStartKey\|kAudioTapPropertyDescription' $H/AudioHardware.h | head -80
+      - run: swiftc -O .mac-probe/probe.swift -o /tmp/probe
+      - name: As it is
+        run: timeout 100 /tmp/probe || echo "exit $?"
+      - name: What the permission system logged
+        if: always()
+        run: log show --last 3m --style compact --predicate 'process == "tccd"' | grep -i "audiocapture\|AttributionChain\|microphone" | cut -c1-600 | tail -30
+      - name: With virtual devices
+        if: always()
+        run: |
+          brew install --cask blackhole-2ch blackhole-16ch 2>&1 | tail -3
+          sudo killall coreaudiod; sleep 5
+          timeout 100 /tmp/probe || echo "exit $?"
