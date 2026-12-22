@@ -10,20 +10,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::failure::Failure;
-use crate::platform::Os;
 
 /// Records the microphone and the computer's sound into a meeting's folder (`docs/SPEC.md` section 2).
 /// Both calls may block, for example while the system asks the person for permission.
 pub trait Capture: Send + Sync {
-    fn sources(&self) -> Result<Sources, Problem>;
+    fn sources(&self) -> Result<Sources, Failure>;
 
     /// `tell` may be called from any thread until the session is stopped.
-    fn start(&self, request: &Request, tell: Tell) -> Result<Box<dyn Session>, Problem>;
+    fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn Session>, Failure>;
 }
 
 /// A recording that is on. Dropping it must leave the files as readable as `stop` does.
 pub trait Session: Send {
-    fn stop(self: Box<Self>) -> Result<Stopped, Problem>;
+    fn stop(self: Box<Self>) -> Stopped;
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -32,69 +31,53 @@ pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
 pub enum News {
     /// About every 100 ms.
     Levels(Levels),
+    Notice(Notice),
     /// The recording cannot go on, such as when the disk is full. `stop` still follows.
-    Failed(Problem),
+    Failed(Failure),
+}
+
+/// What the person should know while the recording goes on.
+#[allow(dead_code, reason = "only a real engine says these")]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Notice {
+    /// The track is silent until its source is back.
+    Lost { track: Track },
+    /// The track now comes from this source.
+    Connected { track: Track, name: String },
+    /// The computer slept. That stretch is silent on both tracks.
+    Interrupted { ms: u64 },
 }
 
 #[allow(dead_code, reason = "only a real engine says these")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Feature {
-    Microphone,
-    SystemSound,
-    AppSound,
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Track {
+    Mic,
+    System,
 }
 
-/// Why recording does not work. The first three are worded here, per system.
-#[allow(dead_code, reason = "only a real engine says these")]
-#[derive(Debug, PartialEq)]
-pub enum Problem {
-    NotSupported(Feature),
-    /// The system has asked or will ask the person, who then starts the recording again.
-    PermissionNeeded(Feature),
-    PermissionRefused(Feature),
-    Other(Failure),
+/// Whether one kind of sound can be recorded. The page words these for the person.
+#[allow(dead_code, reason = "only a real engine says all of these")]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Granted,
+    /// The system asks the person when the recording starts.
+    PermissionNeeded,
+    /// Only the system's settings can change it.
+    PermissionRefused,
+    Unsupported,
 }
 
-impl Problem {
-    fn worded(self, os: Os) -> Failure {
-        let name = |feature| match feature {
-            Feature::Microphone => "麥克風",
-            Feature::SystemSound => "電腦播放的聲音",
-            Feature::AppSound => "單一 App 的聲音",
-        };
-        match self {
-            Problem::NotSupported(feature) => Failure::new(
-                "capture.not_supported",
-                format!("這台電腦的系統不支援錄下{}。", name(feature)),
-            ),
-            Problem::PermissionNeeded(feature) => Failure::new(
-                "capture.permission_needed",
-                format!(
-                    "錄下{}需要你的允許。請在系統詢問時按「允許」，再重新開始錄音。",
-                    name(feature)
-                ),
-            ),
-            Problem::PermissionRefused(feature) => Failure::new(
-                "capture.permission_refused",
-                format!(
-                    "系統不允許這個 App 錄下{}。{}",
-                    name(feature),
-                    os.allow_in_settings(feature)
-                ),
-            ),
-            Problem::Other(failure) => failure,
-        }
-    }
-}
-
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Sources {
+    pub microphone_access: Access,
+    pub output_access: Access,
+    pub app_access: Access,
     pub microphones: Vec<Device>,
     pub outputs: Vec<Device>,
     pub apps: Vec<App>,
-    /// Why a list above is empty or short, when that is not because nothing is there.
-    #[serde(skip)]
-    pub problems: Vec<Problem>,
 }
 
 #[derive(Debug, Serialize)]
@@ -105,8 +88,10 @@ pub struct Device {
 
 #[derive(Debug, Serialize)]
 pub struct App {
-    pub pid: u32,
+    /// A process id, a bundle id or a node id, whichever the system has.
+    pub id: String,
     pub name: String,
+    pub playing: bool,
 }
 
 #[derive(Debug)]
@@ -121,13 +106,15 @@ pub struct Request {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum System {
     Output { id: String },
-    App { pid: u32 },
+    App { id: String },
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Stopped {
     pub duration_ms: u64,
     pub dropped_ms: u64,
+    /// Why the recording is shorter than it should be. What was written until then is kept.
+    pub problem: Option<Failure>,
 }
 
 /// From 0 to 1.
@@ -141,25 +128,26 @@ pub struct Levels {
 struct NotAvailable;
 
 impl NotAvailable {
-    fn problem() -> Problem {
-        Problem::Other(Failure::new(
+    fn problem() -> Failure {
+        Failure::new(
             "capture.not_available",
             "這個版本還不能錄音。你可以匯入錄好的音檔。",
-        ))
+        )
     }
 }
 
 impl Capture for NotAvailable {
-    fn sources(&self) -> Result<Sources, Problem> {
+    fn sources(&self) -> Result<Sources, Failure> {
         Err(Self::problem())
     }
 
-    fn start(&self, _: &Request, _: Tell) -> Result<Box<dyn Session>, Problem> {
+    fn start(&self, _: Request, _: Tell) -> Result<Box<dyn Session>, Failure> {
         Err(Self::problem())
     }
 }
 
-/// The recording engine of this build.
+/// The recording engine of this build. To connect the capture crate, add it in Cargo.toml, declare
+/// `mod real` beside `stand_in`, return `real::Engine` at the end and delete `NotAvailable`.
 pub fn engine() -> Box<dyn Capture> {
     #[cfg(debug_assertions)]
     if std::env::var_os("MMA_STAND_IN_CAPTURE").is_some() {
@@ -202,7 +190,7 @@ impl Recorder {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn start(&self, request: &Request, tell: Tell) -> Result<(), Failure> {
+    fn start(&self, request: Request, tell: Tell) -> Result<(), Failure> {
         if request.microphone.is_none() && request.system.is_none() {
             return Err(Failure::new("capture.no_source", "請至少選一個聲音來源。"));
         }
@@ -224,27 +212,26 @@ impl Recorder {
                 ))
             }
         }
-        let session = self
-            .capture
-            .start(request, tell)
-            .map_err(|problem| problem.worded(Os::CURRENT))?;
-        *slot = Slot::Recording(session);
+        *slot = Slot::Recording(self.capture.start(request, tell)?);
         Ok(())
     }
 
-    /// Stops the recording that is on, if any. A recording whose engine fails here is over too: what
-    /// it wrote stays in the meeting's folder.
-    pub fn stop(&self) -> Result<Option<Stopped>, Failure> {
+    /// Stops the recording that is on, if any.
+    pub fn stop(&self) -> Option<Stopped> {
         let mut slot = self.slot();
         match std::mem::replace(&mut *slot, Slot::Idle) {
-            Slot::Recording(session) => session
-                .stop()
-                .map(Some)
-                .map_err(|problem| problem.worded(Os::CURRENT)),
+            Slot::Recording(session) => Some(session.stop()),
             other => {
                 *slot = other;
-                Ok(None)
+                None
             }
+        }
+    }
+
+    /// Stops the recording that is on when no page is there to hear how it ended.
+    pub fn stop_unseen(&self) {
+        if let Some(problem) = self.stop().and_then(|stopped| stopped.problem) {
+            eprintln!("the recording did not end cleanly: {}", problem.message);
         }
     }
 
@@ -289,22 +276,9 @@ pub async fn blocking<T: Send + 'static>(
         })
 }
 
-#[derive(Serialize)]
-pub struct Listed {
-    #[serde(flatten)]
-    sources: Sources,
-    problems: Vec<Failure>,
-}
-
 #[tauri::command]
-pub async fn list_capture_sources(app: AppHandle) -> Result<Listed, Failure> {
-    blocking(move || {
-        let word = |problem: Problem| problem.worded(Os::CURRENT);
-        let mut sources = app.state::<Recorder>().capture.sources().map_err(word)?;
-        let problems = sources.problems.drain(..).map(word).collect();
-        Ok(Listed { sources, problems })
-    })
-    .await
+pub async fn list_capture_sources(app: AppHandle) -> Result<Sources, Failure> {
+    blocking(move || app.state::<Recorder>().capture.sources()).await
 }
 
 #[tauri::command]
@@ -323,17 +297,19 @@ pub async fn start_capture(
     let tell: Tell = Arc::new(move |news| {
         let _ = match news {
             News::Levels(levels) => window.emit("capture_levels", levels),
-            News::Failed(problem) => window.emit("capture_failed", problem.worded(Os::CURRENT)),
+            News::Notice(notice) => window.emit("capture_notice", notice),
+            News::Failed(failure) => window.emit("capture_failed", failure),
         };
     });
-    blocking(move || app.state::<Recorder>().start(&request, tell)).await
+    blocking(move || app.state::<Recorder>().start(request, tell)).await
 }
 
+/// Fails only when nothing is recording, so the page never waits for a recording that is over.
 #[tauri::command]
 pub async fn stop_capture(app: AppHandle) -> Result<Stopped, Failure> {
     blocking(move || {
         app.state::<Recorder>()
-            .stop()?
+            .stop()
             .ok_or_else(|| Failure::new("capture.not_on", "目前沒有在錄音。"))
     })
     .await
@@ -345,46 +321,41 @@ pub(crate) mod tests {
     use std::path::Path;
     use std::sync::mpsc::{channel, Receiver, Sender};
 
-    /// An engine whose sessions report when they are stopped, or fail to stop.
+    /// An engine whose sessions report when they are stopped, and end with `problem`.
     pub(crate) struct Scripted {
         pub stopped: Sender<()>,
-        pub stop_fails: bool,
+        pub problem: Option<Failure>,
     }
 
-    struct ScriptedSession(Sender<()>, bool);
+    struct ScriptedSession(Sender<()>, Option<Failure>);
 
     impl Capture for Scripted {
-        fn sources(&self) -> Result<Sources, Problem> {
-            Ok(Sources::default())
+        fn sources(&self) -> Result<Sources, Failure> {
+            unreachable!("no test lists sources")
         }
 
-        fn start(&self, _: &Request, _: Tell) -> Result<Box<dyn Session>, Problem> {
+        fn start(&self, _: Request, _: Tell) -> Result<Box<dyn Session>, Failure> {
             Ok(Box::new(ScriptedSession(
                 self.stopped.clone(),
-                self.stop_fails,
+                self.problem.clone(),
             )))
         }
     }
 
     impl Session for ScriptedSession {
-        fn stop(self: Box<Self>) -> Result<Stopped, Problem> {
+        fn stop(self: Box<Self>) -> Stopped {
             self.0.send(()).unwrap();
-            if self.1 {
-                return Err(Problem::Other(Failure::new("capture.disk_full", "滿了")));
-            }
-            Ok(Stopped {
+            Stopped {
                 duration_ms: 1000,
                 dropped_ms: 0,
-            })
+                problem: self.1,
+            }
         }
     }
 
-    pub(crate) fn recorder(stop_fails: bool) -> (Recorder, Receiver<()>) {
+    pub(crate) fn recorder(problem: Option<Failure>) -> (Recorder, Receiver<()>) {
         let (stopped, heard) = channel();
-        let engine = Scripted {
-            stopped,
-            stop_fails,
-        };
+        let engine = Scripted { stopped, problem };
         (Recorder::new(Box::new(engine)), heard)
     }
 
@@ -401,7 +372,7 @@ pub(crate) mod tests {
             microphone: Some("mic".into()),
             system: None,
         };
-        recorder.start(&request, Arc::new(|_| {}))
+        recorder.start(request, Arc::new(|_| {}))
     }
 
     pub(crate) fn begin(recorder: &Recorder) {
@@ -414,7 +385,7 @@ pub(crate) mod tests {
 
     #[test]
     fn one_recording_is_on_at_a_time_and_stops_once() {
-        let (recorder, _heard) = recorder(false);
+        let (recorder, _heard) = recorder(None);
         assert!(!recorder.is_on());
         begin(&recorder);
 
@@ -423,24 +394,25 @@ pub(crate) mod tests {
             code(start(&recorder, &meeting("twice"))),
             "capture.already_on"
         );
-        assert_eq!(recorder.stop().unwrap().unwrap().duration_ms, 1000);
-        assert_eq!(recorder.stop(), Ok(None));
+        assert_eq!(recorder.stop().unwrap().duration_ms, 1000);
+        assert_eq!(recorder.stop(), None);
         assert!(!recorder.is_on());
     }
 
     #[test]
-    fn a_recording_whose_engine_fails_to_stop_is_over_and_said_so() {
-        let (recorder, _heard) = recorder(true);
+    fn a_recording_that_ended_badly_is_over_and_says_why() {
+        let full = Failure::new("capture_disk_full", "滿了");
+        let (recorder, _heard) = recorder(Some(full.clone()));
         begin(&recorder);
 
-        assert_eq!(code(recorder.stop()), "capture.disk_full");
+        assert_eq!(recorder.stop().unwrap().problem, Some(full));
 
         assert!(!recorder.is_on(), "the window could never be closed");
     }
 
     #[test]
     fn a_folder_that_is_no_meeting_gets_no_recording() {
-        let (recorder, _heard) = recorder(false);
+        let (recorder, _heard) = recorder(None);
 
         assert_eq!(
             code(start(&recorder, &std::env::temp_dir())),
@@ -451,7 +423,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_recording_without_a_source_is_refused() {
-        let (recorder, _heard) = recorder(false);
+        let (recorder, _heard) = recorder(None);
         let request = Request {
             folder: meeting("no-source"),
             microphone: None,
@@ -459,14 +431,14 @@ pub(crate) mod tests {
         };
 
         assert_eq!(
-            code(recorder.start(&request, Arc::new(|_| {}))),
+            code(recorder.start(request, Arc::new(|_| {}))),
             "capture.no_source"
         );
     }
 
     #[test]
     fn a_recording_and_an_update_exclude_each_other() {
-        let (recorder, _heard) = recorder(false);
+        let (recorder, _heard) = recorder(None);
         begin(&recorder);
         assert_eq!(code(recorder.begin_update()), "update.busy");
         recorder.stop().unwrap();
@@ -477,26 +449,33 @@ pub(crate) mod tests {
             code(start(&recorder, &meeting("update"))),
             "capture.updating"
         );
-        assert_eq!(recorder.stop(), Ok(None));
+        assert_eq!(recorder.stop(), None);
         recorder.end_update();
         begin(&recorder);
     }
 
     #[test]
-    fn each_problem_has_its_own_code_and_a_refusal_says_where_to_allow_it() {
-        for feature in [Feature::Microphone, Feature::SystemSound, Feature::AppSound] {
-            let refused = Problem::PermissionRefused(feature).worded(Os::Mac);
-            assert_eq!(refused.code, "capture.permission_refused");
-            assert!(refused.message.contains("系統設定"), "{}", refused.message);
-            assert_eq!(
-                Problem::PermissionNeeded(feature).worded(Os::Mac).code,
-                "capture.permission_needed"
-            );
-            assert_eq!(
-                Problem::NotSupported(feature).worded(Os::Linux).code,
-                "capture.not_supported"
-            );
-        }
+    fn what_the_page_reads_is_written_as_the_contract_says() {
+        let write = |value: Notice| serde_json::to_value(value).unwrap();
+        assert_eq!(
+            write(Notice::Lost { track: Track::Mic }),
+            serde_json::json!({ "kind": "lost", "track": "mic" })
+        );
+        assert_eq!(
+            write(Notice::Connected {
+                track: Track::System,
+                name: "喇叭".into()
+            }),
+            serde_json::json!({ "kind": "connected", "track": "system", "name": "喇叭" })
+        );
+        assert_eq!(
+            write(Notice::Interrupted { ms: 5 }),
+            serde_json::json!({ "kind": "interrupted", "ms": 5 })
+        );
+        assert_eq!(
+            serde_json::to_value(Access::PermissionNeeded).unwrap(),
+            "permission_needed"
+        );
     }
 
     #[test]
@@ -506,6 +485,9 @@ pub(crate) mod tests {
             read(r#"{"kind":"output","id":"a"}"#),
             System::Output { id: "a".into() }
         );
-        assert_eq!(read(r#"{"kind":"app","pid":7}"#), System::App { pid: 7 });
+        assert_eq!(
+            read(r#"{"kind":"app","id":"7"}"#),
+            System::App { id: "7".into() }
+        );
     }
 }

@@ -68,9 +68,7 @@ pub fn requested<R: Runtime>(window: &WebviewWindow<R>, api: &CloseRequestApi) {
         Next::SaveAndClose => {
             let window = window.clone();
             std::thread::spawn(move || {
-                if let Err(failure) = window.state::<Recorder>().stop() {
-                    eprintln!("the recording did not end cleanly: {}", failure.message);
-                }
+                window.state::<Recorder>().stop_unseen();
                 let _ = window.destroy();
             });
         }
@@ -81,7 +79,10 @@ pub fn requested<R: Runtime>(window: &WebviewWindow<R>, api: &CloseRequestApi) {
 /// second call closes it.
 #[tauri::command]
 pub async fn stop_and_close(app: AppHandle, window: WebviewWindow) -> Result<(), Failure> {
-    blocking(move || app.state::<Recorder>().stop()).await?;
+    let stopped = blocking(move || Ok(app.state::<Recorder>().stop())).await?;
+    if let Some(problem) = stopped.and_then(|stopped| stopped.problem) {
+        return Err(problem);
+    }
     window
         .destroy()
         .map_err(|error| Failure::new("shell.not_closed", format!("無法關閉視窗：{error}")))

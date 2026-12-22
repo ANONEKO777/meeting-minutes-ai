@@ -303,10 +303,12 @@ fn from_repository(os: Os, root: &Path) -> Command {
     cmd
 }
 
-/// `MMA_BUNDLE_DIR` tells the backend where the other programs inside the app are.
+/// `MMA_BUNDLE_DIR` tells the backend where the other programs inside the app are, and
+/// `MMA_FFMPEG_DIR` where it looks for FFmpeg.
 fn packaged(os: Os, resources: &Path) -> Result<Command, Failure> {
     let resources = without_verbatim_prefix(resources);
-    let exe = resources.join(os.packaged_backend());
+    // Collected again so that a person reads one kind of slash.
+    let exe: PathBuf = resources.join(os.packaged_backend()).components().collect();
     if !exe.is_file() {
         return Err(Failure::new(
             "backend.missing",
@@ -318,7 +320,9 @@ fn packaged(os: Os, resources: &Path) -> Result<Command, Failure> {
         ));
     }
     let mut cmd = Command::new(&exe);
-    cmd.current_dir(resources).env("MMA_BUNDLE_DIR", resources);
+    cmd.current_dir(resources)
+        .env("MMA_BUNDLE_DIR", resources)
+        .env("MMA_FFMPEG_DIR", resources.join("ffmpeg"));
     Ok(cmd)
 }
 

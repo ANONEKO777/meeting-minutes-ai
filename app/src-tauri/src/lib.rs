@@ -79,9 +79,7 @@ pub fn run() {
         .expect("failed to build the app");
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            if let Err(failure) = app.state::<Recorder>().stop() {
-                eprintln!("the recording did not end cleanly: {}", failure.message);
-            }
+            app.state::<Recorder>().stop_unseen();
             app.state::<BackendState>().stop();
         }
     });

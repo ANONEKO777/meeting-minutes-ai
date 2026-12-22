@@ -5,8 +5,6 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::recorder::Feature;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
     Windows,
@@ -81,24 +79,6 @@ impl Os {
                 "請到專案頁面下載磁碟映像檔（.dmg），把 App 拖進「應用程式」資料夾，取代舊的那一個。"
             }
             Os::Linux => "請到專案頁面下載新的 AppImage 或 .deb，取代現在這一個。",
-        }
-    }
-
-    /// Where the person allows `feature` after refusing it.
-    pub fn allow_in_settings(self, feature: Feature) -> &'static str {
-        match (self, feature) {
-            (Os::Windows, Feature::Microphone) => {
-                "請打開「設定 > 隱私權與安全性 > 麥克風」，允許桌面應用程式使用麥克風。"
-            }
-            (Os::Mac, Feature::Microphone) => {
-                "請打開「系統設定 > 隱私權與安全性 > 麥克風」，允許這個 App，然後重新打開 App。"
-            }
-            (Os::Mac, Feature::SystemSound | Feature::AppSound) => {
-                "請打開「系統設定 > 隱私權與安全性 > 螢幕與系統錄音」，允許這個 App，然後重新打開 App。"
-            }
-            (Os::Windows, Feature::SystemSound | Feature::AppSound) | (Os::Linux, _) => {
-                "請在系統的隱私權或聲音設定允許這個 App。"
-            }
         }
     }
 }
@@ -202,16 +182,9 @@ mod tests {
     }
 
     #[test]
-    fn a_person_is_sent_only_to_files_and_settings_their_system_has() {
+    fn a_person_is_sent_only_to_files_their_system_has() {
         assert!(Os::Mac.install_by_hand().contains(".dmg"));
         assert!(Os::Linux.install_by_hand().contains("AppImage"));
         assert!(Os::Windows.install_by_hand().contains("安裝檔"));
-        assert_ne!(
-            Os::Mac.allow_in_settings(Feature::Microphone),
-            Os::Mac.allow_in_settings(Feature::SystemSound)
-        );
-        assert!(!Os::Linux
-            .allow_in_settings(Feature::Microphone)
-            .contains("系統設定 >"));
     }
 }

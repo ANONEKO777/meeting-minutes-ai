@@ -8,9 +8,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::{
-    App, Capture, Device, Levels, News, Problem, Request, Session, Sources, Stopped, Tell,
-};
+use super::{Access, App, Capture, Device, Levels, News, Request, Session, Sources, Stopped, Tell};
 use crate::failure::Failure;
 
 const STEP_MS: u64 = 100;
@@ -24,24 +22,27 @@ struct Recording {
 }
 
 impl Capture for Silence {
-    fn sources(&self) -> Result<Sources, Problem> {
+    fn sources(&self) -> Result<Sources, Failure> {
         let device = |id: &str, name: &str| Device {
             id: id.into(),
             name: name.into(),
         };
         Ok(Sources {
+            microphone_access: Access::Granted,
+            output_access: Access::Granted,
+            app_access: Access::Granted,
             microphones: vec![device("mic", "測試麥克風（無聲）")],
             outputs: vec![device("output", "測試喇叭（無聲）")],
             apps: vec![App {
-                pid: 1,
+                id: "1".into(),
                 name: "測試 App（無聲）".into(),
+                playing: false,
             }],
-            problems: Vec::new(),
         })
     }
 
-    fn start(&self, request: &Request, tell: Tell) -> Result<Box<dyn Session>, Problem> {
-        let folder = request.folder.clone();
+    fn start(&self, request: Request, tell: Tell) -> Result<Box<dyn Session>, Failure> {
+        let folder = request.folder;
         let mut tracks = Vec::new();
         for (name, on) in [
             ("mic.pcm", request.microphone.is_some()),
@@ -75,25 +76,23 @@ impl Capture for Silence {
 }
 
 impl Session for Recording {
-    fn stop(self: Box<Self>) -> Result<Stopped, Problem> {
+    fn stop(self: Box<Self>) -> Stopped {
         drop(self.end);
-        let duration_ms = self
-            .thread
-            .join()
-            .expect("the stand-in does not panic")
-            .map_err(failed)?;
-        Ok(Stopped {
+        let written = self.thread.join().expect("the stand-in does not panic");
+        let (duration_ms, problem) = match written {
+            Ok(ms) => (ms, None),
+            Err(error) => (0, Some(failed(error))),
+        };
+        Stopped {
             duration_ms,
             dropped_ms: 0,
-        })
+            problem,
+        }
     }
 }
 
-fn failed(error: std::io::Error) -> Problem {
-    Problem::Other(Failure::new(
-        "capture.failed",
-        format!("無法寫入錄音：{error}"),
-    ))
+fn failed(error: std::io::Error) -> Failure {
+    Failure::new("capture.failed", format!("無法寫入錄音：{error}"))
 }
 
 fn state(folder: &Path, state: &str) -> std::io::Result<()> {

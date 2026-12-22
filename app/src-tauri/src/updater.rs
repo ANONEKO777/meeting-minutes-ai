@@ -217,6 +217,7 @@ async fn stalled(last_data: &Mutex<Instant>, limit: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use crate::family::tests::long_lived;
     use crate::recorder::tests::{begin, recorder};
     use std::sync::Arc;
@@ -327,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_build_without_a_public_key_says_so_and_installs_nothing() {
-        let app = app("", "http://127.0.0.1:1/latest.json", recorder(false).0);
+        let app = app("", "http://127.0.0.1:1/latest.json", recorder(None).0);
 
         let checked = check(&app).unwrap();
 
@@ -344,7 +345,7 @@ mod tests {
         let app = app(
             TEST_PUBKEY,
             "http://127.0.0.1:1/latest.json",
-            recorder(false).0,
+            recorder(None).0,
         );
 
         assert_eq!(check(&app).unwrap_err().code, "update.unreachable");
@@ -357,7 +358,7 @@ mod tests {
         let app = app(
             TEST_PUBKEY,
             &serve(NOT_A_PROGRAM, TEST_SIGNATURE),
-            recorder(false).0,
+            recorder(None).0,
         );
         let checked = check(&app).unwrap();
         assert!(matches!(checked, Checked::Available { version, .. } if version == "9.9.0"));
@@ -373,7 +374,7 @@ mod tests {
         let app = app(
             TEST_PUBKEY,
             &serve(b"another file", TEST_SIGNATURE),
-            recorder(false).0,
+            recorder(None).0,
         );
         check(&app).unwrap();
 
@@ -386,7 +387,7 @@ mod tests {
 
     #[test]
     fn nothing_is_installed_while_a_recording_is_on() {
-        let (recorder, stopped) = recorder(false);
+        let (recorder, stopped) = recorder(None);
         let app = app(TEST_PUBKEY, &serve(NOT_A_PROGRAM, TEST_SIGNATURE), recorder);
         check(&app).unwrap();
         begin(&app.state::<Recorder>());
@@ -400,14 +401,13 @@ mod tests {
 
     #[test]
     fn a_backend_that_was_stopped_for_an_install_is_started_again() {
-        let app = app(TEST_PUBKEY, "http://127.0.0.1:1/x", recorder(false).0);
+        let app = app(TEST_PUBKEY, "http://127.0.0.1:1/x", recorder(None).0);
         app.state::<BackendState>().stop();
         assert!(!app.state::<BackendState>().holds_a_process());
 
         sidecar::revive(app.handle());
 
         assert!(backend_runs(&app));
-        drop(long_lived());
     }
 
     /// Set for the program of its own that tries the install.
@@ -453,7 +453,7 @@ mod tests {
             return;
         }
         let endpoint = serve(NOT_AN_INSTALLER, NOT_AN_INSTALLER_SIGNATURE);
-        let app = app(TEST_PUBKEY, &endpoint, recorder(false).0);
+        let app = app(TEST_PUBKEY, &endpoint, recorder(None).0);
         check(&app).unwrap();
         start_no_other_program();
         assert!(
