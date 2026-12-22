@@ -17,7 +17,7 @@ use std::{
 use super::*;
 use crate::{
     Config, SystemSource, Track,
-    platform::{Health, Packet, Source},
+    platform::{Health, Packet, Source, Timing},
 };
 
 const BURST_SECONDS: f64 = 1.5;
@@ -128,7 +128,7 @@ fn expect(sounds: &[Sound], hertz: f64, heard: &[Time]) {
 #[ignore = "records everything this Mac plays"]
 fn the_whole_computer_is_heard_with_its_silences() {
     let (feed, packets) = feed();
-    let mut stream = Current
+    let mut stream = Current::default()
         .open(&Source::Output(DEFAULT_DEVICE.into()), feed)
         .unwrap();
     let heard = bursts(play(&player(), &["tone", "440", "3"]));
@@ -165,7 +165,7 @@ fn one_app_is_heard_through_its_helpers_and_nothing_else() {
 
     let first = play(&main, &["helper", helper, "440", "2"]);
     sleep(Duration::from_millis(700));
-    let listed = Current.sources().unwrap().apps;
+    let listed = Current::default().sources().unwrap().apps;
     println!("{listed:#?}");
     let listed = listed.iter().find(|app| app.id == id).unwrap();
     assert_eq!(
@@ -174,7 +174,9 @@ fn one_app_is_heard_through_its_helpers_and_nothing_else() {
     );
 
     let (feed, packets) = feed();
-    let mut stream = Current.open(&Source::App(id.into()), feed).unwrap();
+    let mut stream = Current::default()
+        .open(&Source::App(id.into()), feed)
+        .unwrap();
     assert_eq!(stream.name(), "Test Meeting");
     let late = play(&main, &["helper", helper, "440", "1"]);
     let outsider = play(&player(), &["tone", "1000", "2"]);
@@ -225,6 +227,7 @@ fn both_tracks_of_a_recording_line_up() {
         let bytes = fs::read(folder.path().join(track.file_name())).unwrap();
         sounds([Packet {
             time: Time(0),
+            timing: Timing::Device,
             rate: crate::SAMPLE_RATE,
             samples: bytes
                 .as_chunks()

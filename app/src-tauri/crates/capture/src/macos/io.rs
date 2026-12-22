@@ -1,6 +1,6 @@
 //! Runs a device and passes on what it hears.
 
-use std::{ptr::NonNull, slice};
+use std::{cell::Cell, ptr::NonNull, slice, time::Duration};
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -21,6 +21,7 @@ pub(super) struct Io {
 
 impl Io {
     pub fn start(device: AudioObjectID, rate: u32, feed: Feed) -> Result<Self, CaptureError> {
+        let next = Cell::new(None);
         let hear = RcBlock::new(
             move |_now: NonNull<AudioTimeStamp>,
                   input: NonNull<AudioBufferList>,
@@ -28,11 +29,18 @@ impl Io {
                   _output: NonNull<AudioBufferList>,
                   _output_time: NonNull<AudioTimeStamp>| {
                 let time = unsafe { time.as_ref() };
-                let time = time
+                let samples = to_mono(&unsafe { channels(input) });
+                if time.mFlags.contains(AudioTimeStampFlags::SampleTimeValid) {
+                    let expected = next.replace(Some(time.mSampleTime + samples.len() as f64));
+                    if let Some(lost) = lost(expected, time.mSampleTime, rate) {
+                        feed.report_lost(lost);
+                    }
+                }
+                let heard = time
                     .mFlags
                     .contains(AudioTimeStampFlags::HostTimeValid)
                     .then(|| from_host_time(time.mHostTime));
-                feed.push(time, rate, to_mono(&unsafe { channels(input) }));
+                feed.push(heard, rate, samples);
             },
         );
         // Core Audio runs the block on this queue and not on its real-time thread.
@@ -59,6 +67,15 @@ impl Drop for Io {
             AudioDeviceDestroyIOProcID(self.device, self.callback);
         }
     }
+}
+
+/// A device that is running counts its samples without a break. When the count jumps, Core Audio
+/// skipped sound because this computer was too busy. A jump of a second or more is a new count.
+fn lost(expected: Option<f64>, sample_time: f64, rate: u32) -> Option<Duration> {
+    let missing = sample_time - expected?;
+    (1.0..f64::from(rate))
+        .contains(&missing)
+        .then(|| Duration::from_secs_f64(missing / f64::from(rate)))
 }
 
 /// Interleaved samples and how many channels they hold.
@@ -132,5 +149,17 @@ mod tests {
         assert_eq!(to_mono(&[(&[], 2), (&[0.5], 1)]), [0.5]);
         assert_eq!(to_mono(&[(&[], 1)]), [0.0; 0]);
         assert_eq!(to_mono(&[]), [0.0; 0]);
+    }
+
+    #[test]
+    fn a_jump_in_the_devices_count_is_lost_sound() {
+        assert_eq!(lost(None, 5000.0, 48_000), None);
+        assert_eq!(lost(Some(960.0), 960.0, 48_000), None);
+        assert_eq!(
+            lost(Some(960.0), 1440.0, 48_000),
+            Some(Duration::from_millis(10))
+        );
+        assert_eq!(lost(Some(960.0), 0.0, 48_000), None);
+        assert_eq!(lost(Some(960.0), 1e9, 48_000), None);
     }
 }

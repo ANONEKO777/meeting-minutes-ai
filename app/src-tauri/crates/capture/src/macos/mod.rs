@@ -22,7 +22,7 @@ use microphone::MicrophoneStream;
 use tap::TapStream;
 
 #[derive(Default)]
-pub(crate) struct Current;
+pub(crate) struct Current {}
 
 impl Platform for Current {
     fn clock(&self) -> fn() -> Time {

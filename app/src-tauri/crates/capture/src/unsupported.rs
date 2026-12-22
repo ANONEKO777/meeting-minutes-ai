@@ -7,7 +7,8 @@ use crate::{
     platform::{Feed, Platform, Source, Stream, Time},
 };
 
-pub(crate) struct Current;
+#[derive(Default)]
+pub(crate) struct Current {}
 
 fn now() -> Time {
     static START: OnceLock<Instant> = OnceLock::new();
