@@ -55,6 +55,13 @@ def row(*cells: object) -> str:
     return f"| {' | '.join(str(c) for c in cells)} |"
 
 
+def runaway(items: Sequence[Heard]) -> int:
+    """Pieces whose text repeats itself: over ten characters a second, twice as fast as speech."""
+    return sum(
+        len(item.text) > 40 and len(item.text) * 100 > item.end_ms - item.start_ms for item in items
+    )
+
+
 def status(runs: Runs) -> Table:
     table = head("資料", "設定", "完成的輸入", "全部輸入")
     for corpus, configs in PLANNED.items():
@@ -78,6 +85,7 @@ def rates(runs: Runs) -> Table:
         "單人說話",
         "重疊",
         "去語助詞",
+        "失控的段",
     )
     for corpus, configs in PLANNED.items():
         for config in configs:
@@ -101,6 +109,7 @@ def rates(runs: Runs) -> Table:
                         f"{rate(blocks, 'single'):.1%}",
                         f"{rate(blocks, 'overlap'):.1%}" if total(blocks, "overlap").chars else "",
                         f"{rate(scored[f'{key}-fillers'], 'all'):.1%}",
+                        runaway([h for k in heard if k.endswith(key[-4:]) for h in heard[k]]),
                     )
                 )
     return table
@@ -141,7 +150,9 @@ def differences(runs: Runs) -> Table:
                         if meetings >= FEWEST
                         else "會議太少",
                         points(paired(blocks, other, "single", by_meeting=False)),
-                        points(paired(blocks, other, "overlap", by_meeting=False)),
+                        points(paired(blocks, other, "overlap", by_meeting=False))
+                        if total(blocks, "overlap").chars
+                        else "",
                     )
                 )
     return table

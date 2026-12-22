@@ -28,6 +28,9 @@ WHISPER_TURBO = _MODELS / "whisper-large-v3-turbo" / "ggml-large-v3-turbo.bin"
 QWEN3_ASR = _MODELS / "qwen3-asr-1.7b-q8_0" / "qwen3-asr-1.7b-q8_0.gguf"
 ALIGNER = _MODELS / "qwen3-forced-aligner-0.6b-q8_0" / "qwen3-forced-aligner-0.6b-q8_0.gguf"
 TEA_ASR = WORK / "tea" / "tea-asr-1.1-q8_0.gguf"
+MARKERS = re.compile("[\ue000-\uf8ff]+")
+"""TEA-ASR's tokenizer puts a private-use character after some characters, and its own decoder
+deletes them. CrispASR does not run that rule."""
 _FAILED = re.compile(r"(error|failed|warning)[^\n]*", re.I)
 
 
@@ -188,7 +191,7 @@ def _bytes(text: str) -> bytes:
 
 
 def _clean(text: str) -> str:
-    return _bytes(text).decode("utf-8", errors="replace").strip()
+    return MARKERS.sub("", _bytes(text).decode("utf-8", errors="replace")).strip()
 
 
 def _whisper_words(tokens: list[dict[str, Any]]) -> list[Timed]:
