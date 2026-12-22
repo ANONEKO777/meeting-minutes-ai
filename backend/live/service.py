@@ -49,23 +49,28 @@ class LiveCaptions:
 
     def start(self, meeting_id: MeetingId) -> None:
         """Returns when the model is loaded. Until then the recording already goes on, and what
-        it holds by then is captioned."""
+        it holds by then is captioned. A meeting whose session is on keeps that session: the
+        window asks again when it reloads during a recording."""
         with self._lock:
-            if self._session is not None and not self._session.ended:
+            session = self._session
+            if session is None or session.ended:
+                session = self._begin(meeting_id)
+            elif session.meeting_id != meeting_id:
                 raise AppError("live_busy", "已經有一場會議正在顯示即時字幕。", status=409)
-            if not self._gate.acquire(blocking=False):
-                raise AppError(
-                    "model_busy", "電腦正在處理會議，完成後才能開始即時字幕。", status=409
-                )
-            try:
-                folder = self._meeting_folder(meeting_id)
-                session = LiveSession(meeting_id, folder, self._ears(), self._gate.release)
-                session.begin()
-            except BaseException:
-                self._gate.release()
-                raise
-            self._session = session
         session.wait_until_loaded()
+
+    def _begin(self, meeting_id: MeetingId) -> LiveSession:
+        if not self._gate.acquire(blocking=False):
+            raise AppError("model_busy", "電腦正在處理會議，完成後才能開始即時字幕。", status=409)
+        try:
+            folder = self._meeting_folder(meeting_id)
+            session = LiveSession(meeting_id, folder, self._ears(), self._gate.release)
+            session.begin()
+        except BaseException:
+            self._gate.release()
+            raise
+        self._session = session
+        return session
 
     def stop(self, meeting_id: MeetingId) -> None:
         """Does nothing when this meeting has no session, so asking twice is harmless."""

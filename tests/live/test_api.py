@@ -106,14 +106,47 @@ def test_a_reader_that_connects_again_gets_only_what_it_missed(app: App) -> None
 
 def test_only_one_session_at_a_time(app: App) -> None:
     app.http.post("/api/live/m1/start")
-    for meeting in ("m1", "m2"):
-        refused = app.http.post(f"/api/live/{meeting}/start")
-        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "live_busy")
+    refused = app.http.post("/api/live/m2/start")
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "live_busy")
     app.http.post("/api/live/m2/stop")
     assert app.gate.locked()
     app.http.post("/api/live/m1/stop")
     assert app.http.post("/api/live/m2/start").status_code == 200
     app.http.post("/api/live/m2/stop")
+
+
+def test_a_window_that_reloads_starts_again_and_keeps_the_session(app: App) -> None:
+    app.http.post("/api/live/m1/start")
+    app.say("m1", 6000)
+    session = app.live.session(_id("m1"))
+    wait_for(lambda: len(session.after(0)) == 1)
+    assert app.http.post("/api/live/m1/start").status_code == 200
+    app.say("m1", 8000)
+    app.http.post("/api/live/m1/stop")
+    assert [event["data"].get("text") for event in app.events("m1")] == ["說話", "會議", None]
+    assert len(app.engines) == 1
+
+
+def test_two_starts_of_one_meeting_at_once_both_wait_for_the_same_session(app: App) -> None:
+    loading, loaded = threading.Event(), threading.Event()
+    app.next_engine.load = lambda: (loading.set(), loaded.wait(5)) and None
+    codes: list[int] = []
+    starts = [
+        threading.Thread(
+            target=lambda: codes.append(app.http.post("/api/live/m1/start").status_code)
+        )
+        for _ in range(2)
+    ]
+    for start in starts:
+        start.start()
+    assert loading.wait(5)
+    starts[0].join(0.3)
+    assert codes == []
+    loaded.set()
+    for start in starts:
+        start.join(5)
+    assert codes == [200, 200] and len(app.engines) == 1
+    app.http.post("/api/live/m1/stop")
 
 
 def test_no_session_while_another_part_has_a_model_loaded(app: App) -> None:
