@@ -365,7 +365,7 @@ class _Assembly:
 
 
 def _decision_text(decision: Decision) -> str:
-    """The model may give the old decision the words of the new one. Then there is no more to say."""
+    """The model may give the old decision the words of the new one, and then says nothing more."""
     texts = [
         each.text for each in decision.replaced if likeness(each.text, decision.found.text) < 1
     ]
