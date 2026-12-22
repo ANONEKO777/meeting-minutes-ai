@@ -117,6 +117,7 @@ class MinutesWriter(Protocol):
 | shell | `app/src-tauri/`（`crates/capture/` 除外） |
 | capture | `app/src-tauri/crates/capture/` |
 | ui | `app/` 其餘部分 |
+| build | `.github/`、`installer/`、`scripts/mac/`、`scripts/linux/`、`scripts/release/`、`tests/build/`、`THIRD-PARTY-NOTICES.md` |
 | m0-asr | `scripts/m0/asr/`、`docs/m0/asr.md` |
 | m0-diar | `scripts/m0/diar/`、`docs/m0/diarization.md` |
 
