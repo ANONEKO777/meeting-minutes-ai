@@ -258,10 +258,19 @@ def report(said: list[Said], reader: Reader, began: float, seconds: float) -> No
         text = "".join(h.caption["text"] for h in ends)
         wrong.append(wrong_share(text, one.text))
         print(f"  {one.track:6} {one.name:4} {delays[-1]:.2f} s wrong {wrong[-1]:.0%} {text}")
-    heard_ends = [h.at - began - (h.caption["end_ms"] - Rules().pad_ms) / 1000 for h in finals]
+    starts = {(h.caption["track"], h.caption["start_ms"]) for h in finals}
+    paused: list[float] = []
+    cut: list[float] = []
+    for h in finals:
+        if (h.caption["track"], h.caption["end_ms"]) in starts:
+            cut.append(h.at - began - h.caption["end_ms"] / 1000)
+        else:
+            paused.append(h.at - began - (h.caption["end_ms"] - Rules().pad_ms) / 1000)
     print(f"end of sentence to its final caption: {summary(delays)}, of {len(said)} sentences")
     print(f"end of sentence to a caption that has all of it: {summary(whole)}")
-    print(f"end of a stretch of speech to its final caption: {summary(heard_ends)}")
+    print(f"speech that ends in a pause, to its final caption: {summary(paused)}")
+    if cut:
+        print(f"speech cut because it is too long, to its final caption: {summary(cut)}")
     for track in ("mic", "system"):
         heard = "".join(
             h.caption["text"]
