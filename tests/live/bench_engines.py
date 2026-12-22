@@ -1,7 +1,7 @@
 """How fast each speech program answers one short piece while its model stays loaded.
 
     python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.live.bench_engines \
-        <models-cache> <clips folder>
+        <models-cache> <clips folder> [cpu]
 
 The programs take turns, one loaded at a time: A, B, A, B, A, B. Every piece is sent several times
 in each turn. An answer counts only when it is right to within a share of wrong characters, which
@@ -67,13 +67,21 @@ def main() -> None:
     crispasr = next((cache / "runtimes/crispasr-v0.8.49-win-cuda").rglob("crispasr.exe"))
     whisper_command = [str(whisper_server), "-m", str(whisper), "-l", "zh", "-nt"]
     whisper_command += ["--inference-path", TRANSCRIBE_PATH]
+    gpu_on = sys.argv[3:] != ["cpu"]
+    if not gpu_on:
+        whisper_command.append("-ng")
+    inside = [
+        "whisper" if part == "qwen3" else part
+        for part in crispasr_command(crispasr, whisper, gpu=gpu_on)
+    ]
     engines = {
         "whisper turbo": (whisper_command, whisper),
-        "qwen3 1.7b": (crispasr_command(crispasr, qwen), qwen),
+        "whisper, crisp": (inside, whisper),
+        "qwen3 1.7b": (crispasr_command(crispasr, qwen, gpu=gpu_on), qwen),
     }
     took: dict[tuple[str, str], list[float]] = {}
     texts: dict[tuple[str, str], str] = {}
-    for turn in range(TURNS):
+    for turn in range(TURNS if gpu_on else 1):
         for name, (command, model) in engines.items():
             before = gpu_used_mb()
             server = SpeechServer(command, model)
@@ -84,7 +92,7 @@ def main() -> None:
                 began = time.perf_counter()
                 server.recognize(read_wav(clips / "s3a.wav"))
                 first = time.perf_counter() - began
-                for _ in range(REPEATS):
+                for _ in range(REPEATS if gpu_on else 1):
                     for group, names in GROUPS.items():
                         for clip in names:
                             samples = read_wav(clips / f"{clip}.wav")

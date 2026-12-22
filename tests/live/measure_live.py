@@ -1,0 +1,221 @@
+"""How long after the end of a sentence its final caption arrives, on the real path.
+
+    python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.live.measure_live \
+        <models-cache> <clips folder> <empty work folder>
+
+It starts a backend, and appends clips to `mic.pcm` and `system.pcm` of one meeting in steps of
+100 ms at the speed they are spoken, both tracks at once. It reads the captions as the window
+would. A delay runs from the moment the last loud sample of a clip was spoken to the arrival of
+the last final caption that overlaps the clip. Then it stops the session, starts another and kills
+the backend, and looks for speech programs and GPU memory that stayed."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from backend.live.audio import SAMPLE_RATE, SAMPLES_PER_MS, Samples
+from tests.live.bench_engines import gpu_used_mb, read_wav, wrong_share
+
+STEP_MS = 100
+ROUNDS = 2
+GAP_MS = 900
+
+
+@dataclass
+class Said:
+    track: str
+    name: str
+    start_ms: int
+    end_ms: int
+    text: str
+
+
+@dataclass
+class Heard:
+    at: float
+    caption: dict[str, Any]
+
+
+@dataclass
+class Reader:
+    port: int
+    heard: list[Heard] = field(default_factory=list[Heard])
+    ended: str = ""
+
+    def run(self) -> None:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        connection.request("GET", "/api/live/m1/events")
+        event = ""
+        for raw in connection.getresponse():
+            line = raw.decode("utf-8").strip()
+            if line.startswith("event: "):
+                event = line[7:]
+            elif line.startswith("data: ") and event == "caption":
+                self.heard.append(Heard(time.perf_counter(), json.loads(line[6:])))
+            elif line.startswith("data: "):
+                self.ended = event
+
+
+def loud_part(samples: Samples) -> Samples:
+    loud = np.flatnonzero(np.abs(samples.astype(np.int32)) > 300)
+    return samples[loud[0] : loud[-1] + 1]
+
+
+def timeline(track: str, names: list[str], clips: Path, lines: dict[str, str]) -> Any:
+    """One track, and what is said on it when."""
+    parts: list[Samples] = [np.zeros(GAP_MS * SAMPLES_PER_MS, dtype=np.int16)]
+    said: list[Said] = []
+    at = GAP_MS
+    for name in names:
+        sound = loud_part(read_wav(clips / f"{name}.wav"))
+        parts += [sound, np.zeros(GAP_MS * SAMPLES_PER_MS, dtype=np.int16)]
+        length = len(sound) // SAMPLES_PER_MS
+        said.append(Said(track, name, at, at + length, lines[name]))
+        at += length + GAP_MS
+    return np.concatenate(parts), said
+
+
+def speech_programs() -> list[int]:
+    ask = "(Get-Process crispasr -ErrorAction Ignore).Id; exit 0"
+    done = subprocess.run(["pwsh", "-NoProfile", "-Command", ask], capture_output=True, text=True)
+    return [int(pid) for pid in done.stdout.split()]
+
+
+def memory(pid: int) -> str:
+    ask = (
+        f"$p = Get-Process -Id {pid};"
+        "$g = (Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSamples |"
+        f" Where-Object InstanceName -like 'pid_{pid}_*' |"
+        " Measure-Object CookedValue -Sum;"
+        "'gpu {0:N0} MB, host private {1:N0} MB, working set {2:N0} MB' -f"
+        " ($g.Sum / 1MB), ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB)"
+    )
+    done = subprocess.run(["pwsh", "-NoProfile", "-Command", ask], capture_output=True, text=True)
+    return done.stdout.strip() or done.stderr[-300:]
+
+
+def post(port: int, path: str) -> float:
+    began = time.perf_counter()
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=240)
+    connection.request("POST", path)
+    answer = connection.getresponse()
+    if answer.status != 200:
+        raise SystemExit(f"{path}: {answer.status} {answer.read()!r}")
+    return time.perf_counter() - began
+
+
+def start_backend(arguments: list[str]) -> tuple[subprocess.Popen[bytes], int]:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    command = [sys.executable, "-m", "tests.live.live_app", str(port), *arguments]
+    backend = subprocess.Popen(command)
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.3).close()
+            return backend, port
+        except OSError:
+            time.sleep(0.1)
+
+
+def main() -> None:
+    cache, clips, work = map(Path, sys.argv[1:4])
+    lines: dict[str, str] = json.loads((clips / "lines.json").read_text("utf-8"))
+    names = list(lines)
+    crispasr = next((cache / "runtimes/crispasr-v0.8.49-win-cuda").rglob("crispasr.exe"))
+    meeting = work / "m1"
+    meeting.mkdir(parents=True)
+    arguments = [
+        str(work),
+        str(crispasr),
+        str(cache / "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf"),
+        str(cache / "models/silero-vad-onnx-v6.2.3/silero_vad.onnx"),
+    ]
+    mic, mic_said = timeline("mic", names * ROUNDS, clips, lines)
+    system, system_said = timeline("system", names[::-1] * ROUNDS, clips, lines)
+    before = gpu_used_mb()
+    backend, port = start_backend(arguments)
+    print(f"start took {post(port, '/api/live/m1/start'):.1f} s", flush=True)
+    reader = Reader(port)
+    reading = threading.Thread(target=reader.run)
+    reading.start()
+
+    step = STEP_MS * SAMPLES_PER_MS
+    began = time.perf_counter()
+    in_use = ""
+    with (meeting / "mic.pcm").open("ab") as m, (meeting / "system.pcm").open("ab") as s:
+        for number, at in enumerate(range(0, max(len(mic), len(system)), step), 1):
+            time.sleep(max(0.0, began + number * STEP_MS / 1000 - time.perf_counter()))
+            for file, sound in ((m, mic), (s, system)):
+                file.write(sound[at : at + step].tobytes())
+                file.flush()
+            if at // SAMPLE_RATE == 60 and not in_use:
+                in_use = "asking"
+                threading.Thread(target=lambda: print(memory(speech_programs()[0]))).start()
+    time.sleep(2)
+    seconds = time.perf_counter() - began
+    print(f"gpu of the whole card +{gpu_used_mb() - before} MB", flush=True)
+    print(f"stop took {post(port, '/api/live/m1/stop'):.2f} s")
+    print(f"after stop: programs {speech_programs()}, card +{gpu_used_mb() - before} MB")
+    reading.join(10)
+    report(mic_said + system_said, reader, began, seconds)
+
+    post(port, "/api/live/m1/start")
+    running = speech_programs()
+    backend.kill()
+    backend.wait()
+    time.sleep(1)
+    print(f"killed the backend while {running} ran: programs {speech_programs()} are left")
+
+
+def report(said: list[Said], reader: Reader, began: float, seconds: float) -> None:
+    finals = [h for h in reader.heard if h.caption["final"]]
+    partials = len(reader.heard) - len(finals)
+    delays: list[float] = []
+    first_words: list[float] = []
+    wrong: list[float] = []
+    for one in said:
+        mine = [
+            h
+            for h in reader.heard
+            if h.caption["track"] == one.track
+            and h.caption["start_ms"] < one.end_ms
+            and h.caption["end_ms"] > one.start_ms
+        ]
+        ends = [h for h in mine if h.caption["final"]]
+        if not ends:
+            print(f"MISSING {one.track} {one.name}")
+            continue
+        delays.append(ends[-1].at - began - one.end_ms / 1000)
+        first_words.append(mine[0].at - began - one.start_ms / 1000)
+        text = "".join(h.caption["text"] for h in ends)
+        wrong.append(wrong_share(text, one.text))
+        print(f"  {one.track:6} {one.name:4} {delays[-1]:.2f} s wrong {wrong[-1]:.0%} {text}")
+    delays.sort()
+    print(
+        f"end of sentence to final caption: n={len(delays)} of {len(said)},"
+        f" p50 {statistics.median(delays):.2f} s, p90 {delays[int(len(delays) * 0.9)]:.2f} s,"
+        f" range {delays[0]:.2f} to {delays[-1]:.2f} s"
+    )
+    print(
+        f"first words after {statistics.median(first_words):.2f} s (p50),"
+        f" wrong characters {statistics.mean(wrong):.1%}, {len(finals)} finals,"
+        f" {partials} partials in {seconds:.0f} s, stream ended with '{reader.ended}'"
+    )
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+    main()

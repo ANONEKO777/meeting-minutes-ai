@@ -22,6 +22,8 @@ import wave
 from collections.abc import Sequence
 from pathlib import Path
 
+import numpy as np
+
 from backend.core.errors import AppError
 from backend.live import process_guard
 from backend.live.audio import BYTES_PER_SAMPLE, SAMPLE_RATE, Samples
@@ -105,6 +107,9 @@ class SpeechServer:
             if self._process.poll() is not None or time.monotonic() > deadline:
                 raise self._failed(f"exit code {self._process.poll()}")
             time.sleep(0.05)
+        # The first piece after a load takes up to fifteen times as long as the next ones, and no
+        # one should wait for it in a meeting.
+        self.recognize(np.zeros(SAMPLE_RATE, dtype=np.int16))
 
     def recognize(self, samples: Samples) -> str:
         status, body = self._request("POST", TRANSCRIBE_PATH, _form(samples), _REQUEST_TIMEOUT_S)

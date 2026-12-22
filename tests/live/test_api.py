@@ -127,6 +127,7 @@ def test_a_reader_is_told_when_the_captions_break(app: App) -> None:
     app.http.post("/api/live/m1/start")
     app.engines[0].failures = 1000
     app.say("m1")
+    wait_for(lambda: not app.live.active)
     (failed,) = app.events("m1")
     assert (failed["event"], failed["data"]["code"]) == ("failed", "live_engine_lost")
 
