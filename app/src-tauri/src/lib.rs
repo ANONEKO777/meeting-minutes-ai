@@ -42,6 +42,7 @@ pub fn run() {
             closing::stop_and_close,
             files::pick_audio_file,
             files::save_file_as,
+            recorder::capture_status,
             recorder::list_capture_sources,
             recorder::start_capture,
             recorder::stop_capture,

@@ -7,6 +7,7 @@ mod stand_in;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::failure::Failure;
@@ -160,9 +161,29 @@ pub fn engine() -> Box<dyn Capture> {
 /// since the installer ends the app.
 enum Slot {
     Idle,
-    Recording(Box<dyn Session>),
+    Recording(On),
     Updating,
 }
+
+struct On {
+    session: Box<dyn Session>,
+    folder: PathBuf,
+    since: Instant,
+    microphone: bool,
+    system: bool,
+}
+
+/// The recording that is on, for a page that was loaded again and does not know of it.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Status {
+    folder: PathBuf,
+    elapsed_ms: u64,
+    microphone: bool,
+    system: bool,
+}
+
+/// How long `status` waits for a start or stop to end. A start can wait a minute for the person.
+const STATUS_WAITS: Duration = Duration::from_secs(1);
 
 /// Why an update cannot be installed now.
 pub fn busy() -> Failure {
@@ -212,7 +233,16 @@ impl Recorder {
                 ))
             }
         }
-        *slot = Slot::Recording(self.capture.start(request, tell)?);
+        let folder = request.folder.clone();
+        let (microphone, system) = (request.microphone.is_some(), request.system.is_some());
+        let session = self.capture.start(request, tell)?;
+        *slot = Slot::Recording(On {
+            session,
+            folder,
+            since: Instant::now(),
+            microphone,
+            system,
+        });
         Ok(())
     }
 
@@ -220,7 +250,7 @@ impl Recorder {
     pub fn stop(&self) -> Option<Stopped> {
         let mut slot = self.slot();
         match std::mem::replace(&mut *slot, Slot::Idle) {
-            Slot::Recording(session) => Some(session.stop()),
+            Slot::Recording(on) => Some(on.session.stop()),
             other => {
                 *slot = other;
                 None
@@ -241,6 +271,37 @@ impl Recorder {
             Ok(slot) => matches!(*slot, Slot::Recording(_)),
             Err(TryLockError::Poisoned(slot)) => matches!(**slot.get_ref(), Slot::Recording(_)),
             Err(TryLockError::WouldBlock) => true,
+        }
+    }
+
+    /// The recording that is on. Fails when one is still starting or stopping after `STATUS_WAITS`:
+    /// "none" would leave a page without a stop button for a recording that then goes on.
+    fn status(&self) -> Result<Option<Status>, Failure> {
+        let asked = Instant::now();
+        loop {
+            let slot = match self.slot.try_lock() {
+                Ok(slot) => slot,
+                Err(TryLockError::Poisoned(slot)) => slot.into_inner(),
+                Err(TryLockError::WouldBlock) if asked.elapsed() < STATUS_WAITS => {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => {
+                    return Err(Failure::new(
+                        "capture.changing",
+                        "錄音正在開始或停止，請稍候。",
+                    ))
+                }
+            };
+            return Ok(match &*slot {
+                Slot::Recording(on) => Some(Status {
+                    folder: on.folder.clone(),
+                    elapsed_ms: on.since.elapsed().as_millis() as u64,
+                    microphone: on.microphone,
+                    system: on.system,
+                }),
+                Slot::Idle | Slot::Updating => None,
+            });
         }
     }
 
@@ -313,6 +374,11 @@ pub async fn stop_capture(app: AppHandle) -> Result<Stopped, Failure> {
             .ok_or_else(|| Failure::new("capture.not_on", "目前沒有在錄音。"))
     })
     .await
+}
+
+#[tauri::command]
+pub async fn capture_status(app: AppHandle) -> Result<Option<Status>, Failure> {
+    blocking(move || app.state::<Recorder>().status()).await
 }
 
 #[cfg(test)]
@@ -397,6 +463,36 @@ pub(crate) mod tests {
         assert_eq!(recorder.stop().unwrap().duration_ms, 1000);
         assert_eq!(recorder.stop(), None);
         assert!(!recorder.is_on());
+    }
+
+    #[test]
+    fn a_page_that_forgot_the_recording_can_ask_for_it() {
+        let (recorder, _heard) = recorder(None);
+        assert_eq!(recorder.status(), Ok(None));
+        let folder = meeting("status");
+        start(&recorder, &folder).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+
+        let status = recorder.status().unwrap().unwrap();
+
+        assert_eq!(status.folder, folder);
+        assert!((30..5000).contains(&status.elapsed_ms), "{status:?}");
+        assert!(status.microphone && !status.system);
+        recorder.stop();
+        assert_eq!(recorder.status(), Ok(None));
+    }
+
+    #[test]
+    fn asking_does_not_wait_for_a_start_that_waits_for_the_person() {
+        let (recorder, _heard) = recorder(None);
+        let _starting = recorder.slot();
+
+        std::thread::scope(|scope| {
+            let asked = Instant::now();
+            let answer = scope.spawn(|| recorder.status()).join().unwrap();
+            assert_eq!(code(answer), "capture.changing");
+            assert!(asked.elapsed() < STATUS_WAITS * 3);
+        });
     }
 
     #[test]
