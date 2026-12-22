@@ -1,0 +1,177 @@
+# Checks every change on Windows, macOS and Linux. The jobs for the web page, the shell and the
+# capture crate show as skipped until their folder exists, and start by themselves once it does.
+name: ci
+
+on:
+  push:
+    branches: [main, build]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST: "1.99.1"
+
+jobs:
+  folders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      web: ${{ steps.look.outputs.web }}
+      shell: ${{ steps.look.outputs.shell }}
+      capture: ${{ steps.look.outputs.capture }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which parts exist
+        id: look
+        run: |
+          look() {
+            if [ -f "$2" ]; then
+              echo "$1=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$1=false" >> "$GITHUB_OUTPUT"
+              echo "::notice title=$1 is not checked::$2 does not exist yet"
+            fi
+          }
+          look web app/package.json
+          look shell app/src-tauri/Cargo.toml
+          look capture app/src-tauri/crates/capture/Cargo.toml
+
+  python:
+    name: python (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.8.3"
+      - id: install
+        run: uv sync --locked
+      # ruff and pytest pass over any folder called "build", so tests/build is named.
+      - name: ruff check
+        run: uv run ruff check . tests/build
+      - name: ruff format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run ruff format --check . tests/build
+      # scripts/model_slot.py is for the Windows development computer, and only passes there.
+      - name: pyright
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            uv run pyright
+          else
+            git ls-files '*.py' ':!scripts/model_slot.py' | xargs uv run pyright
+          fi
+      - name: pytest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run pytest -o "norecursedirs=.*"
+
+  web:
+    needs: folders
+    if: needs.folders.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - id: install
+        run: npm ci
+      - run: npx tsc --noEmit
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npx vitest run
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+
+  shell:
+    name: shell (${{ matrix.os }})
+    needs: folders
+    if: needs.folders.outputs.shell == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-22.04]
+    defaults:
+      run:
+        shell: bash
+        working-directory: app/src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Linux web view
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/src-tauri
+      # The shell embeds the built page. Its tests need a page, not this app's.
+      - name: A stand-in for the web page
+        run: mkdir -p ../dist && echo '<!doctype html>' > ../dist/index.html
+      - run: cargo test --locked
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  capture:
+    name: capture (${{ matrix.os }})
+    needs: folders
+    if: needs.folders.outputs.capture == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-22.04]
+    defaults:
+      run:
+        shell: bash
+        working-directory: app/src-tauri/crates/capture
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/src-tauri/crates/capture
+      - run: cargo test --locked
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets -- -D warnings
