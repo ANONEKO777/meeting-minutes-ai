@@ -22,7 +22,7 @@ from backend.core.zh_script import traditional
 from backend.live.audio import Samples
 from backend.live.segmenter import Segmenter, SpeechScore, Stretch
 from backend.live.server import EngineLost
-from backend.live.tail import PcmTail
+from backend.live.tail import TracksTail
 
 POLL_S = 0.05
 ATTEMPTS = 3
@@ -96,11 +96,11 @@ class LiveSession:
         self.key = secrets.token_hex(4)
         self.error: AppError | None = None
         self._engine = ears.engine
-        self._tracks: list[tuple[Track, PcmTail, Segmenter]] = []
-        for track in (Track.MIC, Track.SYSTEM):
-            tail = PcmTail(folder / f"{track}.pcm", newest_ms=CATCH_UP_MS)
-            cutter = Segmenter(ears.new_score(), start_ms=tail.start_ms)
-            self._tracks.append((track, tail, cutter))
+        self._recorded = TracksTail(folder, newest_ms=CATCH_UP_MS)
+        self._cutters = {
+            track: Segmenter(ears.new_score(), start_ms=self._recorded.start_ms)
+            for track in (Track.MIC, Track.SYSTEM)
+        }
         self._waiting = _Waiting()
         self._sent: list[LiveCaption] = []
         self._newest: dict[str, int] = {}
@@ -181,14 +181,13 @@ class LiveSession:
                 return
 
     def _read(self, stopping: bool) -> bool:
-        more = False
-        for track, tail, cutter in self._tracks:
-            samples = tail.read()
-            if len(samples):
-                more = True
-                stretches = cutter.feed(samples)
+        added = self._recorded.read()
+        more = any(map(len, added.values()))
+        for track, cutter in self._cutters.items():
+            if len(added[track]):
+                stretches = cutter.feed(added[track])
             else:
-                stretches = cutter.flush() if stopping else []
+                stretches = cutter.flush() if stopping and not more else []
             for stretch in stretches:
                 self._waiting.add(track, stretch)
         return more

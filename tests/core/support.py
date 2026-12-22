@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 from fastapi.testclient import TestClient
+from numpy.typing import NDArray
 
 from backend.api.auth import GuardConfig
 from backend.core.model import (
@@ -49,6 +50,11 @@ def write_wav(path: Path, ms: int) -> Path:
     return path
 
 
+def samples(wav: Path) -> NDArray[np.int16]:
+    with wave.open(str(wav), "rb") as reader:
+        return np.frombuffer(reader.readframes(reader.getnframes()), dtype=np.int16)
+
+
 @dataclass
 class FakeEngines:
     """`said` and `voices` are what is in the recording. `ran` lists the calls."""
@@ -67,6 +73,8 @@ class FakeEngines:
         }
     )
     ran: list[str] = field(default_factory=list[str])
+    heard: dict[Track, NDArray[np.int16]] = field(default_factory=dict[Track, NDArray[np.int16]])
+    """What the recognizer was given of each track."""
     asked_people: list[int | None] = field(default_factory=list[int | None])
     fail: dict[str, Exception] = field(default_factory=dict[str, Exception])
     block: str | None = None
@@ -104,6 +112,7 @@ class FakeEngines:
         cancel: threading.Event,
     ) -> list[AsrSegment]:
         self._enter(f"asr {track}", cancel)
+        self.heard[track] = samples(wav)
         progress(1.0)
         return [AsrSegment(start, end, text, track) for start, end, text in self.said[track]]
 

@@ -19,7 +19,7 @@ from typing import Any, Protocol, TypeVar, cast
 
 from pydantic import TypeAdapter
 
-from backend.core import audio
+from backend.core import audio, echo
 from backend.core.edits import grounded
 from backend.core.errors import AppError
 from backend.core.files import read_file, write_file
@@ -157,10 +157,14 @@ class _Run:
     def go(self) -> list[Step]:
         """The steps that were left out because the app has nothing to do them with."""
         sound, made_from = self.audio()
+        heard_from = made_from
+        if len(sound.tracks) > 1:
+            heard_from = _digest(made_from, echo.SETTINGS_KEY)
+        self.drop_track_wavs()
         try:
             spans = self.step(
                 Step.VAD,
-                _digest(made_from, self.ports.keys[Step.VAD]),
+                _digest(heard_from, self.ports.keys[Step.VAD]),
                 dict[Track, list[Span]],
                 lambda: self.find_speech(sound),
             )
@@ -168,14 +172,13 @@ class _Run:
                 raise AppError("no_speech", "這段錄音裡沒有偵測到說話聲。")
             segments = self.step(
                 Step.ASR,
-                _digest(made_from, spans, self.ports.keys[Step.ASR], self.ports.terms),
+                _digest(heard_from, spans, self.ports.keys[Step.ASR], self.ports.terms),
                 list[AsrSegment],
                 lambda: self.recognize(sound, spans),
             )
             turns = self.turns(sound, spans, made_from)
         finally:
-            for track in _PCM:
-                (self.cache.folder / f"{track}.wav").unlink(missing_ok=True)
+            self.drop_track_wavs()
         self.merge(segments, turns)
         return self.write_minutes()
 
@@ -220,13 +223,23 @@ class _Run:
                 "source_missing", f"找不到原始檔案「{file.name}」，它可能已被移動或刪除。"
             )
 
+    def drop_track_wavs(self) -> None:
+        """Before a run too: one that was cut off may have left some made with older settings."""
+        for track in _PCM:
+            (self.cache.folder / f"{track}.wav").unlink(missing_ok=True)
+
     def track_wav(self, sound: _Audio, track: Track) -> Path:
-        """`audio.wav` is the track itself when there is only one."""
+        """`audio.wav` is the track itself when there is only one. Next to the computer's sound,
+        the microphone is without what it heard of that."""
         if len(sound.tracks) == 1:
             return self.wav
         pcm, wav = self.folder / _PCM[track], self.cache.folder / f"{track}.wav"
-        if audio.wav_duration_ms(wav) != audio.pcm_duration_ms([pcm]):
-            audio.mix([pcm], wav, cancel=self.cancel)
+        if not wav.exists():
+            if track is Track.MIC:
+                system = self.folder / _PCM[Track.SYSTEM]
+                audio.without_echo(pcm, system, wav, cancel=self.cancel)
+            else:
+                audio.mix([pcm], wav, cancel=self.cancel)
         return wav
 
     def find_speech(self, sound: _Audio) -> dict[Track, list[Span]]:

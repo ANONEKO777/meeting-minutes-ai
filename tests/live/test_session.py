@@ -3,13 +3,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from backend.core.errors import AppError
 from backend.core.model import LiveCaption, MeetingId, Track
 from backend.live.session import LiveSession
 from tests.live.fakes import FakeEngine, append, broken_load, ears, wait_for
-from tests.live.sounds import silence, speech
+from tests.live.sounds import silence, speech, voice
 
 
 @pytest.fixture
@@ -48,14 +49,29 @@ def test_a_sentence_is_captioned_while_the_recording_goes_on(
 def test_both_tracks_are_captioned_with_their_own_name(
     tmp_path: Path, session: LiveSession
 ) -> None:
-    append(tmp_path / "mic.pcm", speech(1500, 6000))
-    append(tmp_path / "system.pcm", speech(1500, 10000))
+    append(tmp_path / "mic.pcm", voice(1500, 6000, who=1))
+    append(tmp_path / "system.pcm", voice(1500, 10000, who=2))
     session.stop()
     assert {(c.track, c.text) for c in finals(session)} == {
         (Track.MIC, "說話"),
         (Track.SYSTEM, "軟件"),
     }
     assert len({c.id for c in finals(session)}) == 2
+
+
+def test_what_the_microphone_hears_of_the_loudspeaker_is_not_captioned_as_the_user(
+    tmp_path: Path, session: LiveSession
+) -> None:
+    others = np.concatenate([voice(20_000, 10_000, who=2), silence(1000)])
+    late = np.concatenate([silence(100), others[:-1600]])
+    user = np.concatenate([silence(12_000), voice(2000, 6000, who=1), silence(7000)])
+    append(tmp_path / "system.pcm", others)
+    append(tmp_path / "mic.pcm", late // 2 + user)
+    session.stop()
+    mine = [c for c in finals(session) if c.track is Track.MIC and c.start_ms > 2000]
+    assert [c.text for c in mine] == ["說話"]
+    assert mine[0].start_ms == pytest.approx(12_000, abs=400)
+    assert mine[0].end_ms == pytest.approx(14_000, abs=400)
 
 
 def test_stop_captions_a_sentence_that_has_no_pause_after_it_and_ends_the_engine(
@@ -127,9 +143,9 @@ def test_when_the_engine_falls_behind_partials_are_dropped_and_every_final_is_ke
     tmp_path: Path, session: LiveSession, engine: FakeEngine
 ) -> None:
     engine.gate.clear()
-    for track in ("mic", "system"):
+    for who, track in enumerate(("mic", "system")):
         for level in (4000, 6000, 8000, 10000):
-            append(tmp_path / f"{track}.pcm", speech(5000, level))
+            append(tmp_path / f"{track}.pcm", voice(5000, level, who))
             append(tmp_path / f"{track}.pcm", silence(1000))
     engine.gate.set()
     wait_for(lambda: len(finals(session)) == 8)
@@ -144,8 +160,8 @@ def test_a_partial_that_waited_too_long_does_not_replace_its_final(
     tmp_path: Path, engine: FakeEngine
 ) -> None:
     tracks = [tmp_path / "mic.pcm", tmp_path / "system.pcm"]
-    for path in tracks:
-        append(path, speech(1500))
+    append(tracks[0], voice(1500, 8000, who=1))
+    append(tracks[1], voice(1500, 4000, who=2))
     engine.gate.clear()
     session = LiveSession(MeetingId("m1"), tmp_path, ears(engine))
     session.begin()
@@ -164,7 +180,7 @@ def test_a_partial_that_turns_out_to_be_nothing_is_taken_back(
     append(tmp_path / "mic.pcm", speech(1500, 8000))
     wait_for(lambda: bool(captions(session)))
     # The louder end makes the fake engine hear no word in the whole.
-    append(tmp_path / "mic.pcm", speech(200, 9000))
+    append(tmp_path / "mic.pcm", speech(2000, 12_000))
     append(tmp_path / "mic.pcm", silence(1000))
     wait_for(lambda: bool(finals(session)))
     (caption,) = captions(session)

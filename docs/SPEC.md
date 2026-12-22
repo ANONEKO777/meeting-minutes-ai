@@ -13,6 +13,7 @@
 
 - 錄音由 Tauri 的 Rust 端直接寫檔，後端只讀。後端當掉時錄音不會中斷。
 - 錄音分兩軌：`mic` 是使用者，`system` 是電腦播放的聲音。即時字幕用音軌分「我方」與「對方」，不在即時階段跑說話者分離。字幕一律由 CrispASR 執行，用的是同一個等級的逐字稿模型，不另外下載。
+- 使用者用喇叭聽會議時，麥克風也會收到對方的聲音。有兩軌的會議，麥克風軌在 VAD 與辨識之前，先由 `backend/core/echo.py` 去掉電腦播放的聲音，完整流程與即時字幕用同一個做法。`mic.pcm` 與播放用的 `audio.wav` 保持原樣。設定改變時，VAD 與辨識會重做。量測見 `docs/m0/echo.md`。
 - 錄音停止後跑完整流程，產出有說話者的逐字稿。即時字幕不當成最後的逐字稿。
 - 任何時候只有一個模型程序。即時字幕進行中，不開始其他工作。
 
@@ -131,6 +132,7 @@ class MinutesWriter(Protocol):
 | build | `.github/`、`installer/`、`scripts/mac/`、`scripts/linux/`、`scripts/release/`、`tests/release/`、`THIRD-PARTY-NOTICES.md` |
 | m0-asr | `scripts/m0/asr/`、`docs/m0/asr.md` |
 | m0-diar | `scripts/m0/diar/`、`docs/m0/diarization.md` |
+| m0-echo | `scripts/m0/echo/`、`docs/m0/echo.md` |
 
 `backend/core/model.py`、`contract/`、`pyproject.toml`、`uv.lock` 和本文件由協調者擁有。需要改動時寫在回報裡。
 
