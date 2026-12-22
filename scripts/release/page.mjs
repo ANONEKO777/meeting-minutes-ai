@@ -10,7 +10,10 @@ await new Promise((resolve, reject) => {
   socket.onerror = () => reject(new Error("the page takes no connection"));
 });
 const answer = await new Promise((resolve) => {
-  socket.onmessage = (event) => resolve(JSON.parse(event.data));
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id === 1) resolve(message);
+  };
   // The app ends while it installs an update, and the answer never comes.
   socket.onclose = () => resolve({ result: { result: { value: "gone" } } });
   const params = { expression, awaitPromise: true, returnByValue: true };
