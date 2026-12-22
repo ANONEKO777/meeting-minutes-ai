@@ -234,6 +234,22 @@ def talk(api: Api, version: str) -> None:
     say(f"ok   /api/setup finds the programs inside the app: {[a['id'] for a in inside]}")
 
 
+def refuse_captions(api: Api) -> None:
+    """Before any model is there. Only packed captions answer so. Without them it is a 404."""
+    meeting = api.ask("POST", "/api/meetings/record", {"title": "即時字幕試用"})["meeting"]
+    at = f"/api/live/{meeting['id']}/start"
+    try:
+        api.raw("POST", at)
+    except Failed as error:
+        said = str(error)
+    else:
+        raise Failed("captions started without a model")
+    if '"live_unavailable"' not in said and '"engine_missing"' not in said:
+        raise Failed(said)
+    say(f"ok   {said}")
+    api.raw("DELETE", f"/api/meetings/{meeting['id']}")
+
+
 def transcribe(api: Api, clip: Path) -> None:
     """A run over `clip` with one speaker, which needs the recogniser and the voice detector."""
     models = {asset["id"]: asset for asset in api.ask("GET", "/api/setup")["models"]}
@@ -276,6 +292,7 @@ def transcribe(api: Api, clip: Path) -> None:
 def try_backend(resources: Path, work: Path, clip: Path | None) -> None:
     with backend(resources, work / "資料") as api:
         talk(api, check(ROOT))
+        refuse_captions(api)
         if clip is not None:
             # A copy, so that the path has Chinese characters and a space in it too.
             spoken = work / f"{CHINESE}{clip.suffix}"
