@@ -241,9 +241,7 @@ class _Assembly:
 
         summary = hand.summary
         if summary is None:
-            summary = self._summary(
-                chapters, decisions, action_items, open_questions, reading.failed
-            )
+            summary = self._summary(chapters, decisions, open_questions, reading.failed)
         self._step()
         return Minutes(
             summary,
@@ -327,17 +325,15 @@ class _Assembly:
         self,
         chapters: Sequence[Chapter],
         decisions: Sequence[Note],
-        action_items: Sequence[ActionItem],
         open_questions: Sequence[Note],
         failed: Sequence[Block],
     ) -> str:
         titles = [chapter.title for chapter in chapters if chapter.title != GAP_TITLE]
-        record = ["討論重點："]
-        for chapter in chapters:
-            record += [f"- {chapter.title}：{point.text}" for point in chapter.points[:3]]
+        record = ["談到的主題：", *(f"- {title}" for title in titles)]
+        if not decisions:
+            # A point holds what was true at that moment, also when it was overturned later.
+            record += [f"- {point.text}" for chapter in chapters for point in chapter.points[:3]]
         record += ["", "決議：", *(f"- {item.text}" for item in decisions)]
-        live = [item for item in action_items if item.status is not ActionStatus.CANCELLED]
-        record += ["", "待辦：", *(f"- {item.text}" for item in live)]
         record += ["", "還沒有結論：", *(f"- {item.text}" for item in open_questions)]
         text = summarize(self._chat, "\n".join(record))
         if text is None:
@@ -365,9 +361,13 @@ class _Assembly:
 
 
 def _decision_text(decision: Decision) -> str:
-    if not decision.replaced:
+    """The model may give the old decision the words of the new one, and then says nothing more."""
+    texts = [
+        each.text for each in decision.replaced if likeness(each.text, decision.found.text) < 1
+    ]
+    if not texts:
         return decision.found.text
-    old = "」、「".join(each.text for each in decision.replaced)
+    old = "」、「".join(texts)
     return f"{decision.found.text}（取代先前的「{old}」）"
 
 

@@ -137,7 +137,7 @@ def main() -> int:
     parser.add_argument("--gguf", type=Path, required=True)
     parser.add_argument("--set", choices=("dev", "test", "all"), default="dev")
     parser.add_argument("--only")
-    parser.add_argument("--noise", action="store_true", help="score a noisy copy as well")
+    parser.add_argument("--noise", action="store_true", help="score the noisy copies")
     parser.add_argument("--details", action="store_true")
     parser.add_argument("--block", type=int, default=Limits().block_tokens)
     parser.add_argument("--context", type=int, default=8192)
@@ -151,7 +151,7 @@ def main() -> int:
     meetings = [load(name) for name in names if options.only in (None, name)]
     meetings = [m for m in meetings if options.set == "all" or m.tuned_on == (options.set == "dev")]
     if options.noise:
-        meetings += [with_noise(meeting) for meeting in meetings]
+        meetings = [with_noise(meeting) for meeting in meetings]
     options.out.mkdir(parents=True, exist_ok=True)
     cancel = threading.Event()
     setup = LlamaSetup(

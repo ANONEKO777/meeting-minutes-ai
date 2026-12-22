@@ -215,6 +215,18 @@ def test_a_later_decision_replaces_the_earlier_one_and_says_so() -> None:
     assert only.evidence == ("u1", "u2")
 
 
+def test_a_replaced_decision_with_the_same_words_is_not_mentioned() -> None:
+    model = FakeModel(
+        [
+            matters([decision("活動六月三號開始", 1)]),
+            matters([decision("活動六月三號開始。", 1)]),
+        ],
+        relation=lambda earlier, later: "後者改掉前者",
+    )
+    (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
+    assert only.text == "活動六月三號開始。"
+
+
 def test_a_repeated_decision_is_one_with_all_evidence() -> None:
     model = FakeModel(
         [
@@ -327,6 +339,22 @@ def test_the_summary_is_written_from_checked_items_only() -> None:
     assert "印表機" not in model.summary_records[0]
 
 
+def test_a_plan_that_was_overturned_stays_out_of_the_summary() -> None:
+    transcript = meeting(("s1", "活動訂六月一號開始。"), ("s1", "活動改成六月三號開始。"))
+    topic = notes(("活動日期", [("活動訂六月一號開始", [1])]))
+    model = FakeModel([matters([decision("活動改成六月三號開始", 2)])], notes=[topic])
+    (chapter,) = write(transcript, model).chapters
+    assert [point.text for point in chapter.points] == ["活動訂六月一號開始"]
+    assert "六月三號" in model.summary_records[0]
+    assert "六月一號" not in model.summary_records[0]
+
+
+def test_a_meeting_that_decided_nothing_is_summed_up_from_its_points() -> None:
+    model = FakeModel(notes=[notes(("公告", [("公告請 Kevin 改", [4])]))])
+    write(PLAN, model)
+    assert "公告請 Kevin 改" in model.summary_records[0]
+
+
 def test_a_summary_with_a_figure_that_no_item_holds_is_never_shown() -> None:
     model = FakeModel([matters([decision("伺服器用新竹那台", 3)])], summary=["預算是 500 萬。"])
     summary = write(PLAN, model).summary
@@ -384,3 +412,62 @@ def test_cancel_between_two_requests_stops_the_run() -> None:
             cancel=cancel,
             limits=ONE_BLOCK,
         )
+
+
+STATUS = meeting(
+    (
+        "s1",
+        "首先，後端的部分已經完成了大約八成，剩下的是會出報表和權限管理這兩個功能。前端的部分因為"
+        "設計搞改了兩次，所以進度比較慢，預計還需要兩個星期。",
+    ),
+    ("s1", "所以整體來說，我們大概會比原本的計劃晚一個星期完成。"),
+)
+
+
+@pytest.mark.parametrize(
+    "claim",
+    ["後端進度較快，預計不會延誤總體進度", "後端的部分已經完成了九成"],
+    ids=["denies what nobody denied", "a figure nobody said"],
+)
+def test_a_claim_that_its_long_line_does_not_make_reaches_neither_chapter_nor_summary(
+    claim: str,
+) -> None:
+    said = "後端的部分已經完成了八成"
+    model = FakeModel(notes=[notes(("進度", [(claim, [1]), (said, [1])]))])
+    (chapter,) = write(STATUS, model).chapters
+    assert [point.text for point in chapter.points] == [said]
+    assert claim not in model.summary_records[0]
+
+
+def test_a_point_that_its_own_line_does_not_make_is_dropped() -> None:
+    transcript = meeting(
+        ("s1", "兩萬筆舊工單就交給你囉。"), ("s2", "最好是啦。"), ("s1", "發布時間延一週。")
+    )
+    topic = notes(("工單", [("志豪願意搬舊工單", [2]), ("發布時間延一週", [3])]))
+    (chapter,) = write(transcript, FakeModel(notes=[topic])).chapters
+    assert [point.text for point in chapter.points] == ["發布時間延一週"]
+
+
+def test_an_item_also_points_at_the_line_that_says_its_number() -> None:
+    transcript = meeting(
+        ("s1", "預算我建議一百二十萬。"), ("s2", "同意。"), ("s1", "好，預算就照這個。")
+    )
+    model = FakeModel([matters([decision("總預算 120 萬", 3)])])
+    (only,) = write(transcript, model).decisions
+    assert only.evidence == ("u1", "u3")
+
+
+@pytest.mark.parametrize(
+    ("said", "written", "shown"),
+    [
+        ("我們會晚一個星期完成。", "項目延後一星期完成", "專案延後一星期完成"),
+        ("檢查項目要再加一欄。", "檢查項目要加一欄", "檢查項目要加一欄"),
+        ("視訊會議改到早上。", "視頻會議改到早上", "視訊會議改到早上"),
+        ("這個項目延後。", "這個項目延後", "這個項目延後"),
+    ],
+    ids=["a project", "one of a list", "a call is no film", "what somebody said stays"],
+)
+def test_mainland_words_become_taiwans(said: str, written: str, shown: str) -> None:
+    model = FakeModel([matters([decision(written, 1, quote=said)])])
+    (only,) = write(meeting(("s1", said)), model).decisions
+    assert only.text == shown

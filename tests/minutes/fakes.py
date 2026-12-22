@@ -155,7 +155,13 @@ def _with_quotes(answer: Answer, asked: str) -> Answer:
         return {"quote": said.get(str(first), ""), **row}
 
     lists = {"decisions", "action_items", "withdrawn", "open_questions"} & answer.keys()
-    return {**answer, **{name: [quoted(row) for row in answer[name]] for name in lists}}
+    filled = {name: [quoted(row) for row in answer[name]] for name in lists}
+    if "topics" in answer:
+        filled["topics"] = [
+            {**topic, "points": [quoted(row) for row in topic["points"]]}
+            for topic in answer["topics"]
+        ]
+    return {**answer, **filled}
 
 
 def _one_topic(asked: str) -> dict[str, Any]:
