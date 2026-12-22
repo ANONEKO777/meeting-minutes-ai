@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Copy } from "lucide-react";
 import { messageOf } from "../api/client";
-import { type UpdateAnswer, updateCheck, updateInstall } from "../api/shell";
+import { type UpdateAnswer, openDataFolder, updateCheck, updateInstall } from "../api/shell";
 import { ended } from "../logic/job";
 import { go, useApp } from "../state/app";
 import { useStore } from "../state/store";
@@ -28,6 +28,7 @@ export function SettingsScreen() {
           {setup && (
             <div className="folder">
               <code>{setup.folder}</code>
+              <Button onClick={() => void openDataFolder().catch(fail)}>打開資料夾</Button>
               <Button onClick={() => void copyText(setup.folder).then(() => toast({ text: "已複製資料夾位置。", tone: "note" }), fail)}>
                 <Copy size={15} />
                 複製位置

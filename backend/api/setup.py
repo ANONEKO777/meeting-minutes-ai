@@ -34,9 +34,18 @@ class DownloadJob(Protocol):
 Work = Callable[[DownloadJob], Mapping[str, object]]
 """Gives what the `done` event says, or raises `Cancelled` or `AppError`."""
 
-StartJob = Callable[[Work], str]
-"""Runs the work in the background, publishes its events and gives the id of the job at once. It
-needs no turn at the model, so a download can go on during a meeting."""
+
+class StartedJob(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def finished(self) -> bool: ...
+
+
+StartJob = Callable[[Work], StartedJob]
+"""Runs the work in the background, publishes its events and gives the job at once. It needs no
+turn at the model, so a download can go on during a meeting."""
 
 
 class DownloadRequest(BaseModel):
@@ -117,12 +126,17 @@ def router(
 ) -> APIRouter:
     table = registry or load()
     turn = threading.Lock()
+    downloads: list[StartedJob] = []
     routes = APIRouter(prefix="/api/setup", tags=["setup"])
 
     @routes.get("")
     def setup() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         machine = hardware()
-        return _setup_json(machine, select(machine, table), folders)
+        running = next((job.id for job in list(downloads) if not job.finished), None)
+        return {
+            **_setup_json(machine, select(machine, table), folders),
+            "active_download": running,
+        }
 
     @routes.post("/downloads")
     def download(body: DownloadRequest) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
@@ -131,6 +145,8 @@ def router(
         if unknown or not body.ids:
             raise AppError("unknown_model", "找不到要下載的模型，請重新整理頁面。", status=404)
         wanted = [known[asset_id] for asset_id in body.ids]
-        return {"job_id": start(_download_work(folders, wanted, turn))}
+        job = start(_download_work(folders, wanted, turn))
+        downloads.append(job)
+        return {"job_id": job.id}
 
     return routes

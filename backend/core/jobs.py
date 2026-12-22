@@ -90,7 +90,8 @@ class EventLog:
                 self._waiters.remove(entry)
 
 
-Settle = Callable[[JobStatus], None]
+Settle = Callable[[JobStatus, str | None], None]
+"""Told how the job ended, and why when it failed."""
 
 
 class Job:
@@ -110,6 +111,10 @@ class Job:
     def status(self) -> JobStatus:
         with self._lock:
             return self._status
+
+    @property
+    def finished(self) -> bool:
+        return self.status.finished
 
     def describe(self) -> dict[str, object]:
         with self._lock:
@@ -153,12 +158,20 @@ class Job:
             if not self._status.finished:
                 self._finish(status, data)
 
-    def _finish(self, status: JobStatus, data: Mapping[str, object]) -> None:
+    def fail(self, exc: AppError) -> None:
+        error = {"error": {"code": exc.code, "message": exc.message}}
+        with self._lock:
+            if not self._status.finished:
+                self._finish(JobStatus.FAILED, error, exc.message)
+
+    def _finish(
+        self, status: JobStatus, data: Mapping[str, object], problem: str | None = None
+    ) -> None:
         """The meeting settles before the last event, so a client that reads it on that event
         sees the end state."""
         if self._settle is not None:
             try:
-                self._settle(status)
+                self._settle(status, problem)
             except (AppError, OSError):
                 log.exception("job %s ended but its meeting could not be updated", self.id)
         self._status = status
@@ -253,17 +266,12 @@ def _run(job: Job, work: Work) -> None:
     except Cancelled:
         job.finish(JobStatus.CANCELLED, {})
     except AppError as exc:
-        job.finish(JobStatus.FAILED, _failure(exc))
+        job.fail(exc)
     except OSError as exc:
         log.exception("job %s failed", job.id)
-        job.finish(JobStatus.FAILED, _failure(os_failure(exc)))
+        job.fail(os_failure(exc))
     except Exception:
         log.exception("job %s crashed", job.id)
-        crashed = AppError("internal_error", "處理時發生未預期的錯誤，請再試一次。")
-        job.finish(JobStatus.FAILED, _failure(crashed))
+        job.fail(AppError("internal_error", "處理時發生未預期的錯誤，請再試一次。"))
     else:
         job.finish(JobStatus.DONE, result)
-
-
-def _failure(exc: AppError) -> dict[str, object]:
-    return {"error": {"code": exc.code, "message": exc.message}}

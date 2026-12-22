@@ -91,6 +91,7 @@ class MeetingStore:
             state=MeetingState.RECORDING if recorded else MeetingState.READY,
             speaker_count=speaker_count,
             series_id=None,
+            last_run=None,
         )
         folder = self.root / meeting.id
         folder.mkdir()

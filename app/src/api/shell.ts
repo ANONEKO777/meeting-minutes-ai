@@ -84,8 +84,13 @@ export const pickAudioFile = (): Promise<string | null> => command("pick_audio_f
 export const saveFileAs = async (suggested_name: string, bytes: Uint8Array): Promise<boolean> =>
   (await command("save_file_as", (v) => v, { suggested_name, bytes })) !== null;
 export const listCaptureSources = (): Promise<CaptureSources> => command("list_capture_sources", readSources);
+/** The recording that is on, which goes on when the page is loaded again. */
+export const captureStatus = () => command("capture_status", orNull(object({ folder: text, elapsed_ms: number, microphone: flag, system: flag })));
 export const startCapture = (request: CaptureRequest): Promise<void> => command("start_capture", nothing, { ...request });
-export const stopCapture = () => command("stop_capture", object({ duration_ms: number, dropped_ms: number }));
+/** `problem` says why the recording is shorter than it should be. What was written until then is kept. */
+export const stopCapture = () => command("stop_capture", object({ duration_ms: number, dropped_ms: number, problem: orNull(readFailure) }));
+/** Opens the folder of the meetings and models in the system's file manager. */
+export const openDataFolder = (): Promise<void> => command("open_data_folder", nothing);
 
 const readLevels = object<Levels>({ mic: number, system: number });
 export const onLevels = (use: (levels: Levels) => void): Promise<UnlistenFn> =>

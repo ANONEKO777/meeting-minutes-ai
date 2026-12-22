@@ -1,11 +1,10 @@
-import { list, number, object, oneOf, orNull, text } from "../api/parse";
+import { number, object, oneOf } from "../api/parse";
 import { STEPS, type Step } from "../api/types";
 
 export type JobState =
   | { readonly kind: "queued" }
   | { readonly kind: "running"; readonly step: string; readonly fraction: number; readonly overall: number }
-  /** `skipped` names the steps that could not run because something they need is not installed. */
-  | { readonly kind: "done"; readonly skipped: readonly string[] }
+  | { readonly kind: "done" }
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "cancelled" };
 
@@ -18,7 +17,6 @@ const readProgress = object<{ step: string; fraction: number; overall: number }>
   overall: number,
 });
 
-const readDone = object<{ skipped: readonly string[] | null }>({ skipped: orNull(list(text)) });
 const isRunning = (data: unknown): boolean => typeof data === "object" && data !== null && "status" in data && data.status === "running";
 
 export const UNKNOWN_FAILURE = "處理沒有完成，原因不明。請再試一次。";
@@ -39,7 +37,6 @@ export function onJobEvent(state: JobState, event: JobEvent, data: unknown): Job
     case "failed":
       return { kind: "failed", message: failureMessage(data) };
     case "done":
-      return { kind: "done", skipped: readDone(data, "done").skipped ?? [] };
     case "cancelled":
       return { kind: event };
   }

@@ -1,4 +1,5 @@
 /** `GET /api/setup`, as `backend/api/setup.py` writes it: the computer, the profile that suits it, and its models. */
+import { type JobId, readJobId } from "./types";
 import { type Read, list, number, object, oneOf, orNull, text } from "./parse";
 
 export interface Hardware {
@@ -23,6 +24,8 @@ export interface Setup {
   readonly hardware: Hardware;
   readonly profile: { readonly id: string; readonly label: string; readonly reason: string; readonly warnings: readonly string[] };
   readonly models: readonly Model[];
+  /** The download that is on, which goes on when the page is loaded again. */
+  readonly active_download: JobId | null;
   /** Where meetings and models are kept. */
   readonly folder: string;
 }
@@ -41,6 +44,7 @@ export const readSetup: Read<Setup> = object<Setup>({
       state: oneOf(["missing", "installed"]),
     }),
   ),
+  active_download: orNull(readJobId),
   folder: text,
 });
 

@@ -45,6 +45,8 @@ for (let n = 0; n < RATE; n++) TONE.writeInt16LE(Math.round(500 * Math.sin((2 * 
 
 const nothingYet = { transcript: null, minutes: null, job: null };
 
+const OUT_OF_MEMORY = "記憶體不夠，辨識程式被停下來了。關掉用不到的程式後再試一次。";
+
 function seed() {
   const now = Date.now();
   const meeting = (id, title, ageMin, duration_ms, state, source = "recorded") => ({
@@ -56,6 +58,7 @@ function seed() {
     state,
     speaker_count: null,
     series_id: null,
+    last_run: state === "done" ? { skipped: [], problem: null } : state === "failed" ? { skipped: [], problem: OUT_OF_MEMORY } : null,
   });
   const done = (m, lines, chapters) => {
     const transcript = transcriptOf(m.duration_ms, lines);
@@ -73,7 +76,7 @@ function seed() {
 }
 
 export function createMock() {
-  let knobs, meetings, jobs, live, saved, levels, installed;
+  let knobs, meetings, jobs, live, saved, levels, installed, download, recording;
   const windows = new Set();
   const reset = () => {
     for (const job of jobs?.values() ?? []) job.cancel();
@@ -86,6 +89,8 @@ export function createMock() {
     clearInterval(levels);
     levels = null;
     installed = false;
+    download = null;
+    recording = null;
   };
   reset();
 
@@ -128,7 +133,7 @@ export function createMock() {
       const step = names[Math.floor(at / PARTS)];
       if (at === 0) emit("status", { status: "running" });
       if (step === undefined) return end("done", { skipped: knobs.skipped }, onDone);
-      if (step === failAt && at % PARTS === 5) return end("failed", { error: { code: "out_of_memory", message: "記憶體不夠，辨識程式被停下來了。關掉用不到的程式後再試一次。" } }, onFail);
+      if (step === failAt && at % PARTS === 5) return end("failed", { error: { code: "out_of_memory", message: OUT_OF_MEMORY } }, onFail);
       emit("progress", { step, fraction: (at % PARTS) / PARTS, overall: at / (PARTS * names.length) });
       at++;
     }, knobs.stepMs / PARTS);
@@ -137,17 +142,17 @@ export function createMock() {
 
   function processMeeting(r, from) {
     if (r.job) throw new Refusal(409, "job_running", "這場會議正在整理中。");
-    const settle = (state) => () => {
-      r.meeting = { ...r.meeting, state };
+    const settle = (state, last_run = r.meeting.last_run) => () => {
+      r.meeting = { ...r.meeting, state, last_run };
       r.job = null;
     };
     const job = startJob(STEPS.slice(Math.max(0, STEPS.indexOf(from ?? "audio"))), {
       onDone: () => {
         r.transcript ??= transcriptOf(r.meeting.duration_ms, Math.max(8, Math.round(r.meeting.duration_ms / 4400)), r.meeting.id.length);
         if (!knobs.skipped.includes("minutes")) r.minutes ??= minutesOf(r.transcript, r.meeting.duration_ms, 4);
-        settle("done")();
+        settle("done", { skipped: knobs.skipped, problem: null })();
       },
-      onFail: settle("failed"),
+      onFail: settle("failed", { skipped: [], problem: OUT_OF_MEMORY }),
       onCancel: settle(r.transcript ? "done" : "ready"),
     });
     r.job = job.id;
@@ -231,6 +236,7 @@ export function createMock() {
       license_url: null,
       state: knobs.setup === "installed" || installed || i === 1 ? "installed" : "missing",
     })),
+    active_download: jobs.get(download)?.over === false ? download : null,
     folder: "C:\\Users\\user\\AppData\\Local\\MeetingMinutes",
   });
 
@@ -242,7 +248,7 @@ export function createMock() {
       "/api/meetings/import",
       ({ body }) => {
         if (/壞掉|broken/.test(body.path)) throw new Refusal(400, "unreadable_audio", "這個檔案打不開，可能已經損壞，或不是聲音檔。");
-        const meeting = { id: randomUUID(), title: body.title ?? "匯入的會議", created_at: new Date().toISOString(), duration_ms: 6 * MIN, source: "imported", state: "ready", speaker_count: body.speaker_count ?? null, series_id: null };
+        const meeting = { id: randomUUID(), title: body.title ?? "匯入的會議", created_at: new Date().toISOString(), duration_ms: 6 * MIN, source: "imported", state: "ready", speaker_count: body.speaker_count ?? null, series_id: null, last_run: null };
         meetings.set(meeting.id, { meeting, ...nothingYet });
         return meeting;
       },
@@ -251,7 +257,7 @@ export function createMock() {
       "POST",
       "/api/meetings/record",
       ({ body }) => {
-        const meeting = { id: randomUUID(), title: body.title ?? "會議錄音", created_at: new Date().toISOString(), duration_ms: 0, source: "recorded", state: "recording", speaker_count: null, series_id: null };
+        const meeting = { id: randomUUID(), title: body.title ?? "會議錄音", created_at: new Date().toISOString(), duration_ms: 0, source: "recorded", state: "recording", speaker_count: null, series_id: null, last_run: null };
         meetings.set(meeting.id, { meeting, ...nothingYet });
         return { meeting, folder: `C:\\meetings\\${meeting.id}` };
       },
@@ -311,7 +317,7 @@ export function createMock() {
     [
       "POST",
       "/api/setup/downloads",
-      ({ body }) => ({ job_id: startJob(body.ids, { onDone: () => (installed = true) }).id }),
+      ({ body }) => ({ job_id: (download = startJob(body.ids, { onDone: () => (installed = true) }).id) }),
     ],
     ["POST", "/api/jobs/:id/cancel", ({ id }) => (jobs.get(id)?.cancel(), { ok: true })],
     ["POST", "/api/live/:id/start", ({ id }) => (startLive(id), { ok: true })],
@@ -354,6 +360,7 @@ export function createMock() {
       if (args.microphone !== null) tell("mic", knobs.microphoneGone ? "內建麥克風陣列" : nameOf(known.microphones, args.microphone));
       if (args.system) tell("system", nameOf(args.system.kind === "app" ? known.apps : known.outputs, args.system.id));
       let n = 0;
+      recording = { folder: args.folder, began: Date.now(), microphone: args.microphone !== null, system: args.system !== null };
       levels = setInterval(() => {
         n++;
         const wave = (k) => (knobs.silent ? 0 : Math.max(0, Math.sin(n / k)) ** 2 * 0.3);
@@ -361,7 +368,9 @@ export function createMock() {
       }, 100);
       return null;
     },
-    stop_capture: () => (clearInterval(levels), { duration_ms: 90_000, dropped_ms: 0 }),
+    capture_status: () => recording && { folder: recording.folder, elapsed_ms: Date.now() - recording.began, microphone: recording.microphone, system: recording.system },
+    stop_capture: () => (clearInterval(levels), (recording = null), { duration_ms: 90_000, dropped_ms: 0, problem: null }),
+    open_data_folder: () => null,
     update_check: () => {
       if (knobs.update === "failed") throw "連不到更新伺服器。請檢查網路後再試一次。";
       return knobs.update === "available" ? { state: "available", current: "0.1.0", version: "0.2.0", notes: "即時字幕更快出現。\n修正匯出 Word 時的表格寬度。" } : { state: "upToDate", current: "0.1.0" };

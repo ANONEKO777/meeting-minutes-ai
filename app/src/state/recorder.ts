@@ -1,6 +1,6 @@
 import { type Api, messageOf } from "../api/client";
-import { type CaptureRequest, onCaptureFailed, onCaptureNotice, startCapture, stopCapture } from "../api/shell";
-import { type LiveCaption, type Meeting, type MeetingId, readCaption } from "../api/types";
+import { type CaptureRequest, captureStatus, onCaptureFailed, onCaptureNotice, startCapture, stopCapture } from "../api/shell";
+import { type LiveCaption, type Meeting, type MeetingId, readCaption, readMeetingId } from "../api/types";
 import { putCaption } from "../logic/captions";
 import { type Chosen, NO_SOUND, type Sound, hear } from "../logic/sound";
 import { Store } from "./store";
@@ -51,6 +51,21 @@ export class Recorder {
     const again = this.api !== null && this.api !== api;
     this.api = api;
     if (again && this.state.get().kind === "recording") void this.startLive();
+    if (!again) void this.find(api).catch(() => undefined);
+  }
+
+  /** Takes up a recording that was on before the page was loaded. */
+  private async find(api: Api): Promise<void> {
+    const on = await captureStatus();
+    if (!on || this.state.get().kind !== "idle") return;
+    const { meeting } = await api.meeting(readMeetingId(on.folder.split(/[\\/]/).at(-1), "capture_status.folder"));
+    await this.follow(meeting, Date.now() - on.elapsed_ms, on);
+  }
+
+  private async follow(meeting: Meeting, began: number, tracks: { readonly microphone: boolean; readonly system: boolean }): Promise<void> {
+    this.captions.set({ meeting: meeting.id, list: [] });
+    this.state.set({ kind: "recording", meeting, began, microphone: tracks.microphone, system: tracks.system, live: "off", live_problem: "", failed: null });
+    await this.startLive();
   }
 
   async start(request: Omit<CaptureRequest, "folder">, chosen: Chosen, title: string | null): Promise<void> {
@@ -69,18 +84,7 @@ export class Recorder {
       this.state.set({ kind: "idle" });
       throw e;
     }
-    this.captions.set({ meeting: meeting.id, list: [] });
-    this.state.set({
-      kind: "recording",
-      meeting,
-      began: Date.now(),
-      microphone: request.microphone !== null,
-      system: request.system !== null,
-      live: "off",
-      live_problem: "",
-      failed: null,
-    });
-    await this.startLive();
+    await this.follow(meeting, Date.now(), { microphone: request.microphone !== null, system: request.system !== null });
   }
 
   private live(live: LiveState, live_problem = ""): void {
@@ -121,13 +125,14 @@ export class Recorder {
     if (now.kind !== "recording" || !api) return null;
     const { id } = now.meeting;
     this.state.set({ ...now, kind: "stopping" });
+    let cut: string | null = null;
     try {
-      await stopCapture();
+      cut = (await stopCapture()).problem?.message ?? null;
     } catch (e) {
       this.state.set({ ...now, kind: "recording" });
       throw e;
     }
-    let problem: string | null = null;
+    let problem = cut;
     if (!online) problem = "錄音已經存好。背景服務恢復之後，在會議清單按「開始整理」。";
     else try {
       // Also when the captions never came: a model that still loads would keep the processing waiting.
