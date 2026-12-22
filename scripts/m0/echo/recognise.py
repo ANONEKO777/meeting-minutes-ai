@@ -1,9 +1,10 @@
 """Whether fewer words are written twice, and whether the user's own words survive.
 
-    model_slot.py --need-gb 3 -- python scripts/m0/echo/recognise.py <models-cache folder>
+    model_slot.py --need-gb 3 -- python scripts/m0/echo/recognise.py <models-cache> [meetings]
 
-Runs the app's recogniser, with the app's voice detector before it, over the held-out meetings.
-Every input is one track of the app or, for `mix`, both tracks added. For each it prints
+Runs the app's recogniser, with the app's voice detector before it, over the
+held-out meetings, or the first few of them. Every input is one track of the app or, for `mix`,
+both tracks added. For each it prints
 
 - `user`: the share of the characters the user said that were written at that time;
 - `others`: the same for what the others said. On the microphone track these are words that will be
@@ -29,17 +30,16 @@ from threading import Event
 import numpy as np
 import opencc_purepy
 from cases import LENGTH_S, NAMES, TUNING, Said, make
-from measure import Pcm, SubtractOnly, drop_only, pcm, removed, speech, write_wav
+from measure import Pcm, pcm, speech, ways, write_wav
 
-from backend.core.echo import EchoRemover
 from backend.core.model import AsrSegment, Span, Track
 from backend.core.vad import SileroVad
 from backend.engines.crispasr import CrispAsr
 
 WAYS = {
-    "speaker-15": ("voice alone", "computer's track", "untouched", "subtract only", "both"),
-    "speaker-5": ("untouched", "drop only", "subtract only", "both", "mix"),
-    "speaker+5": ("untouched", "drop only", "subtract only", "both", "mix"),
+    "speaker-15": ("voice alone", "computer's track", "untouched", "subtract", "subtract, drop"),
+    "speaker-5": ("untouched", "drop", "subtract", "subtract, drop", "mix"),
+    "speaker+5": ("untouched", "drop", "subtract", "subtract, drop", "mix"),
 }
 MEETINGS = tuple(name for name in NAMES if name not in TUNING)
 NEAR_MS = 1000
@@ -75,29 +75,25 @@ class Input:
     others: tuple[Said, ...]
 
 
-def inputs(vad: SileroVad, wav: Path) -> tuple[list[Input], list[Span]]:
+def inputs(vad: SileroVad, wav: Path, meetings: Sequence[str]) -> tuple[list[Input], list[Span]]:
     """Writes them all to `wav`, `LENGTH_MS` each, because loading the recogniser takes longer than
     recognising one of them."""
     made: list[Input] = []
     spans: list[Span] = []
 
     def sounds() -> Iterator[Pcm]:
-        for name in MEETINGS:
-            for condition, ways in WAYS.items():
+        for name in meetings:
+            for condition, chosen in WAYS.items():
                 case = make(name, condition)
                 mic, system = pcm(case.mic), pcm(case.system)
-                clean = removed(EchoRemover(), mic, system)
                 both = np.clip(mic.astype(np.int32) + system, -32768, 32767).astype(np.int16)
                 tracks = {
                     "voice alone": pcm(case.user),
                     "computer's track": system,
-                    "untouched": mic,
-                    "drop only": drop_only(mic, clean),
-                    "subtract only": removed(SubtractOnly(), mic, system),
-                    "both": clean,
+                    **ways(mic, system),
                     "mix": both,
                 }
-                for way in ways:
+                for way in chosen:
                     start = len(made) * LENGTH_MS
                     for span in speech(vad, tracks[way]):
                         spans.append(Span(span.start_ms + start, span.end_ms + start))
@@ -118,7 +114,7 @@ def main() -> None:
     )
     with TemporaryDirectory() as folder:
         wav = Path(folder) / "all.wav"
-        made, spans = inputs(vad, wav)
+        made, spans = inputs(vad, wav, MEETINGS[: int(sys.argv[2]) if len(sys.argv) > 2 else None])
         minutes = sum(span.end_ms - span.start_ms for span in spans) / 60_000
         print(f"{len(made)} inputs, {minutes:.0f} minutes of speech", flush=True)
         written = recognizer.transcribe(

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from backend.core.echo import EchoRemover
+from backend.core.echo import BLOCK, EchoRemover
 from backend.core.model import Track
 from backend.live.audio import BYTES_PER_SAMPLE, SAMPLE_RATE, SAMPLES_PER_MS, Samples
 
@@ -35,7 +35,7 @@ class PcmTail:
 
 class TracksTail:
     """Reads what the recorder has added to a meeting, the microphone without what it heard of
-    the computer's sound. That comes about 0.4 seconds behind."""
+    the computer's sound."""
 
     def __init__(self, folder: Path, *, newest_ms: int) -> None:
         """Begins at most `newest_ms` before the present end, with both tracks at the same time."""
@@ -54,15 +54,9 @@ class TracksTail:
         self._played = np.concatenate([self._played, system])
         if not self._system_file.exists():
             self._played = np.zeros_like(self._mic)
-        # The recorder writes one track after the other, so one may be a step ahead.
-        both = min(len(self._mic), len(self._played))
-        clean = self._echo.feed(self._mic[:both], self._played[:both])
+        # The recorder writes one track after the other, so one may be a step ahead. Less than a
+        # block, 32 ms, waits for more.
+        both = min(len(self._mic), len(self._played)) // BLOCK * BLOCK
+        clean = self._echo.remove(self._mic[:both], self._played[:both])
         self._mic, self._played = self._mic[both:], self._played[both:]
         return {Track.MIC: clean, Track.SYSTEM: system}
-
-    def rest(self) -> Samples:
-        """The end of the microphone track, once nothing more is recorded."""
-        silence = np.zeros_like(self._mic)
-        last = np.concatenate([self._echo.feed(self._mic, silence), self._echo.flush()])
-        self._mic = self._played = silence[:0]
-        return last

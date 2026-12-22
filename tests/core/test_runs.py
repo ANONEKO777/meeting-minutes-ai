@@ -241,6 +241,14 @@ def test_the_microphone_is_recognised_without_what_it_heard_of_the_computer(
         assert np.array_equal(played, system + mic)
 
 
+def test_a_microphone_track_longer_than_the_computer_sound_keeps_its_end(tmp_path: Path) -> None:
+    engines = two_track_engines()
+    with running(tmp_path / "data", engines) as api:
+        mic = tone(3001)
+        api.process(api.recorded(mic, tone(1000)))
+        assert engines.heard[Track.MIC][-1600:].tobytes() == mic[-3200:]
+
+
 def test_new_settings_for_the_echo_repeat_only_what_heard_the_microphone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

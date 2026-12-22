@@ -23,6 +23,7 @@ from threading import Event
 
 import numpy as np
 from cases import CONDITIONS, NAMES, RATE, TUNING, Audio, make
+from gate import audible
 from numpy.typing import NDArray
 
 from backend.core.echo import BLOCK, EchoRemover
@@ -30,33 +31,25 @@ from backend.core.model import Span
 from backend.core.vad import SileroVad
 
 Pcm = NDArray[np.int16]
-WAYS = ("untouched", "envelope 0.7", "envelope 0.8", "drop only", "subtract only", "both")
-STEP = 10 * RATE
-
-
-class SubtractOnly(EchoRemover):
-    def _audible(self) -> bool:
-        return True
+WAYS = ("untouched", "envelope 0.7", "envelope 0.8", "drop", "subtract", "subtract, drop")
 
 
 def pcm(sound: Audio) -> Pcm:
     return np.clip(np.round(sound * 32768), -32768, 32767).astype(np.int16)
 
 
-def removed(remover: EchoRemover, mic: Pcm, system: Pcm) -> Pcm:
-    parts = [
-        remover.feed(mic[i : i + STEP], system[i : i + STEP]) for i in range(0, len(mic), STEP)
-    ]
-    return np.concatenate([*parts, remover.flush()])
-
-
-def drop_only(mic: Pcm, clean: Pcm) -> Pcm:
-    """The microphone as it is, silent where `clean` is."""
+def ways(mic: Pcm, system: Pcm) -> dict[str, Pcm]:
+    """The microphone track after each way that changes the sound."""
     whole = len(mic) // BLOCK * BLOCK
-    silent = ~clean[:whole].reshape(-1, BLOCK).any(axis=1)
-    out = mic.copy()
-    out[:whole].reshape(-1, BLOCK)[silent] = 0
-    return out
+    mic, system = mic[:whole], system[:whole]
+    rest = EchoRemover().remove(mic, system)
+    keep = audible(mic, rest)
+    return {
+        "untouched": mic,
+        "drop": mic * keep,
+        "subtract": rest,
+        "subtract, drop": rest * keep,
+    }
 
 
 def write_wav(wav: Path, sounds: Iterable[Pcm]) -> None:
@@ -109,16 +102,9 @@ def measure(job: tuple[Path, str, str]) -> dict[str, NDArray[np.int64]]:
     vad = SileroVad(model)
     case = make(name, condition)
     mic, system = pcm(case.mic), pcm(case.system)
-    clean = removed(EchoRemover(), mic, system)
-    before = speech(vad, mic)
-    found = {
-        "untouched": before,
-        "envelope 0.7": unlike(mic, system, before, 0.7),
-        "envelope 0.8": unlike(mic, system, before, 0.8),
-        "drop only": speech(vad, drop_only(mic, clean)),
-        "subtract only": speech(vad, removed(SubtractOnly(), mic, system)),
-        "both": speech(vad, clean),
-    }
+    found = {way: speech(vad, sound) for way, sound in ways(mic, system).items()}
+    for limit in (0.7, 0.8):
+        found[f"envelope {limit}"] = unlike(mic, system, found["untouched"], limit)
     length_ms = len(mic) * 1000 // RATE
     user, others = speech(vad, pcm(case.user)), speech(vad, system)
     mine, near_mine = covered(user, length_ms), covered(user, length_ms, 300)

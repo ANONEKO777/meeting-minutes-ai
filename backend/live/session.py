@@ -183,12 +183,12 @@ class LiveSession:
     def _read(self, stopping: bool) -> bool:
         added = self._recorded.read()
         more = any(map(len, added.values()))
-        ended = stopping and not more
-        if ended:
-            added[Track.MIC] = self._recorded.rest()
         for track, cutter in self._cutters.items():
-            stretches = cutter.feed(added[track]) if len(added[track]) else []
-            for stretch in stretches + (cutter.flush() if ended else []):
+            if len(added[track]):
+                stretches = cutter.feed(added[track])
+            else:
+                stretches = cutter.flush() if stopping and not more else []
+            for stretch in stretches:
                 self._waiting.add(track, stretch)
         return more
 

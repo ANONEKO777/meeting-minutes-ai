@@ -58,13 +58,13 @@ CONDITIONS = (
     "speaker-5-steady",
     "returned-voice",
     "same-room",
-    "same-room-late",
+    "room-microphone",
 )
 """`headset-leak`: the headset's own speaker at -45 dB. `speaker-5-steady`: as
 `speaker-5` with a clock that is right. `returned-voice`: as `speaker-5`, and a
 remote person's loudspeaker sends the user's voice back 250 ms later. `same-room`: the headsets as
-they were recorded, all in one room. `same-room-late`: the same with the computer's sound 150 ms
-behind, as a network makes it."""
+they were recorded, all in one room. `room-microphone`: the microphone in the middle of that room,
+while the others' voices also come back over the network 150 ms later."""
 NAMES = tuple(
     f"R{name}"
     for name in (
@@ -168,12 +168,13 @@ def make(name: str, condition: str) -> Case:
     rng = np.random.default_rng(index)
     start = window(name)
     noise = rng.normal(scale=ROOM_NOISE_RMS, size=LENGTH_S * RATE).astype(np.float32)
-    if condition.startswith("same-room"):
-        mic, mine = _cut("ali-mic", name, start)
+    if condition in ("same-room", "room-microphone"):
+        late = 150 * RATE // 1000 if condition == "room-microphone" else 0
+        mic, mine = _cut("ali-far" if late else "ali-mic", name, start)
         system, others = _cut("ali-system", name, start)
         user, _ = _cut("ali-mic-gated", name, start)
-        if condition == "same-room-late":
-            late = 150 * RATE // 1000
+        if late:
+            mic = mic * np.float32(SPEECH_RMS / np.std(mic))
             system = np.concatenate([np.zeros(late, np.float32), system[:-late]])
             others = tuple(Said(s.start_ms + 150, s.end_ms + 150, s.text) for s in others)
         return Case(
