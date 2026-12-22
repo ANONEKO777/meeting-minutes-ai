@@ -87,7 +87,26 @@ class MinutesWriter(Protocol):
 - 模型寫的決議、待辦、重點都要有 `evidence`，指向真實存在的 `Utterance`。沒有就丟掉。
 - 給人看的失敗一律丟 `AppError(code, 繁體中文訊息)`。
 
-## 5. 誰擁有哪些路徑
+## 5. 支援的平台
+
+三個平台都要能安裝、使用和線上更新。範圍沿用字幕專案（`docs/MACOS.md`、`docs/LINUX.md`）。
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| 範圍 | Windows 10 2004 以上，x64 | macOS 14 以上，Apple 晶片 | x86_64，glibc 2.35 以上 |
+| 推論 | CUDA，沒有顯示卡時用 CPU | Metal | Vulkan，沒有顯示卡時用 CPU |
+| 安裝檔 | NSIS | dmg | AppImage、deb |
+| 資料夾 | `%LOCALAPPDATA%` | `~/Library/Application Support` | `~/.local/share` |
+| 視窗 | WebView2 | WKWebView | WebKitGTK |
+| 結束子行程 | Job Object | 行程群組加監看父行程 | 行程群組加監看父行程 |
+| 錄電腦聲音 | WASAPI loopback、單一 App loopback | Core Audio process tap 或 ScreenCaptureKit | PipeWire 或 PulseAudio 的 monitor |
+| 錄音權限 | 系統的麥克風隱私設定 | 麥克風與系統錄音都要使用者允許 | 依桌面環境 |
+
+- 平台差異集中在少數檔案，用一個作業系統的值選擇分支，讓每個分支在任何一台電腦上都能測。其他程式碼不判斷平台。
+- 某個平台做不到的功能要明白告訴使用者，不能靜默失敗。
+- 在哪個平台實際跑過就寫哪個平台。只編譯過、只在 CI 跑過、沒跑過，三者分開寫。
+
+## 6. 誰擁有哪些路徑
 
 | 單位 | 可以寫的路徑 |
 | --- | --- |
