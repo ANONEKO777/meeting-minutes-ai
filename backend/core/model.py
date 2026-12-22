@@ -65,6 +65,16 @@ class ActionStatus(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class LastRun:
+    """How the last run that was not cancelled ended."""
+
+    skipped: tuple[Step, ...]
+    """The steps the app had nothing to do them with, such as a model that is not downloaded."""
+    problem: str | None
+    """Why it failed, for a person to read. None when it did not."""
+
+
+@dataclass(frozen=True, slots=True)
 class Meeting:
     id: MeetingId
     title: str
@@ -76,6 +86,7 @@ class Meeting:
     speaker_count: int | None
     """What the person said, or None to let the diarizer estimate it."""
     series_id: str | None
+    last_run: LastRun | None
 
 
 @dataclass(frozen=True, slots=True)

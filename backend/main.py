@@ -100,7 +100,7 @@ def other_parts(services: Services) -> list[Part]:
     """Where live captions and the setup page are connected."""
     folders = Folders(services.user_data)
     return [
-        Part(setup.router(folders, lambda work: services.jobs.submit(work, uses_model=False).id)),
+        Part(setup.router(folders, lambda work: services.jobs.submit(work, uses_model=False))),
     ]
 
 

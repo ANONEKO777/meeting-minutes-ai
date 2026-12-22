@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
-  "meeting": {"id": "m1", "title": "產品週會", "created_at": "2026-12-22T10:00:00+08:00", "duration_ms": 21000, "source": "recorded", "state": "done", "speaker_count": 2, "series_id": null},
+  "meeting": {"id": "m1", "title": "產品週會", "created_at": "2026-12-22T10:00:00+08:00", "duration_ms": 21000, "source": "recorded", "state": "done", "speaker_count": 2, "series_id": null,
+    "last_run": {"skipped": ["minutes"], "problem": null}},
   "transcript": {
     "speakers": [
       {"id": "s1", "label": "說話者 1", "name": "小王"},

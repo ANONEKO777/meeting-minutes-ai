@@ -192,6 +192,17 @@ const LANES = {
     await s.id("stop-recording").click();
     await s.p.getByText("停止整理").waitFor();
   },
+  "record: a page loaded again finds the recording that is on": async (s, mock) => {
+    await mock.control({ stepMs: 200, captionMs: 100 });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.getByText("大家好，聲音聽得到嗎？").first().waitFor();
+    await s.p.reload();
+    await s.id("stop-recording").waitFor();
+    await s.p.getByText("大家好，聲音聽得到嗎？").first().waitFor();
+    await s.id("stop-recording").click();
+    await line(s, 0).waitFor();
+  },
   "failure: the backend never starts, with the reason": async (s, mock) => {
     await mock.control({ noStart: true });
     await s.open("");
@@ -403,11 +414,15 @@ const LANES = {
     await s.p.getByText("有些步驟沒有做：「整理會議紀錄」").waitFor();
     await tab(s, "會議紀錄");
     await s.p.getByText("還沒有會議紀錄").waitFor();
+    await s.p.reload();
+    await s.p.getByText("有些步驟沒有做：「整理會議紀錄」").waitFor();
   },
   "failure: a job fails, says why, and goes on; stop a job": async (s, mock) => {
     await mock.control({ failAt: "asr", stepMs: 300 });
     await s.open("meeting/m-ready");
     await s.button("開始整理").click();
+    await s.p.getByText("記憶體不夠").waitFor();
+    await s.p.reload();
     await s.p.getByText("記憶體不夠").waitFor();
     await mock.control({ stepMs: 1500 });
     await s.id("again").click();
@@ -450,6 +465,8 @@ const LANES = {
     await s.open("");
     await s.p.getByText("第一次使用").waitFor();
     await s.id("download").click();
+    await s.id("downloading").waitFor();
+    await s.p.reload();
     await s.id("downloading").waitFor();
     await s.id("setup-done").click();
     await s.id("open-settings").click();

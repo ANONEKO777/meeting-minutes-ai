@@ -61,9 +61,9 @@
 | `GET /api/setup` | 硬體、建議的設定檔、每個模型的大小、授權與狀態 | manager |
 | `POST /api/setup/downloads` | `{"ids":[...]}` → `{"job_id"}`，事件格式和工作相同 | manager |
 
-工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。`done` 帶 `{"skipped":[步驟]}`，列出因為缺少元件而沒做的步驟；`failed` 帶 `{"error":{"code","message"}}`。
+工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。`done` 帶 `{"skipped":[步驟]}`，列出因為缺少元件而沒做的步驟；`failed` 帶 `{"error":{"code","message"}}`。沒做的步驟和失敗原因也會留在 `Meeting.last_run`，關掉 App 再打開還看得到；取消的工作不改它。
 
-會議內容的 `active_job` 是工作 id 或 null。修改說話者與逐字稿的請求都回傳整份 `Transcript`。有麥克風音軌時，`speaker_count` 包含使用者自己。`GET /api/setup` 的欄位以 `backend/api/setup.py` 的 `_setup_json` 為準。
+會議內容的 `active_job` 是工作 id 或 null。修改說話者與逐字稿的請求都回傳整份 `Transcript`。有麥克風音軌時，`speaker_count` 包含使用者自己。`GET /api/setup` 的欄位以 `backend/api/setup.py` 為準，其中 `active_download` 是還沒結束的下載工作 id 或 null。對同一場會議再次呼叫 `/api/live/{id}/start` 會成功，因為頁面重新載入後要接回字幕。
 
 心智圖與發言時間統計由 `Transcript` 和 `Minutes` 推算，不另外存檔。
 
@@ -135,12 +135,18 @@ class MinutesWriter(Protocol):
 | 指令 | 結果 |
 | --- | --- |
 | `backend_info` | `{port, token}` |
+| `backend-ready` 事件 | 後端準備好或重新啟動了，資料同 `backend_info` |
+| `backend-failed` 事件 | 後端無法啟動，資料是 `{code,message}` |
 | `pick_audio_file` | 路徑或 null |
-| `save_file_as` | `{suggested_name, bytes}` 寫到使用者選的位置 |
+| `save_file_as` | `{suggested_name, bytes}` 寫到使用者選的位置，回傳路徑；使用者取消時是 null |
+| `open_data_folder` | 用系統的檔案管理員打開資料夾 |
 | `list_capture_sources` | `{microphone_access, output_access, app_access, microphones:[{id,name}], outputs:[{id,name}], apps:[{id,name,playing}]}`。`*_access` 是 `granted`、`permission_needed`、`permission_refused`、`unsupported` 其中之一。id 都是字串 |
 | `start_capture` | `{folder, microphone: id｜null, system: {kind:"output"｜"app", id}｜null}` |
-| `stop_capture` | `{duration_ms, dropped_ms}` |
+| `stop_capture` | `{duration_ms, dropped_ms, problem}`。`problem` 是 `{code,message}` 或 null，說明錄音為什麼提早結束；已寫入的部分會保留 |
+| `capture_status` | 進行中的錄音 `{folder, elapsed_ms, microphone, system}`，沒有在錄音時是 null。頁面重新載入後用它找回錄音 |
+| `stop_and_close` | 停止錄音並關閉視窗，由關閉視窗時的對話框呼叫 |
 | `capture_levels` 事件 | `{mic, system}`，0 到 1，每 100 毫秒 |
 | `capture_notice` 事件 | 錄音繼續，但使用者該知道的事：`{kind:"lost",track}`、`{kind:"connected",track,name}`、`{kind:"interrupted",ms}` |
 | `capture_failed` 事件 | 錄音無法繼續，例如磁碟已滿。資料是錯誤的 `{code,message}`，已寫入的部分會保留 |
-| `update_check`、`update_install` | 沿用字幕專案 |
+| `update_check` | `{state:"upToDate"｜"notConfigured", current}` 或 `{state:"available", current, version, notes}`。`notConfigured` 表示這個版本沒有驗證更新用的公鑰 |
+| `update_install` | 安裝找到的更新，成功時 App 會重新啟動；錄音中會拒絕 |

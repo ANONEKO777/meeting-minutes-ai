@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Setup } from "./api/setup";
 import { missing } from "./api/setup";
-import { messageOf } from "./api/client";
+import { type Api, messageOf } from "./api/client";
 import { clock } from "./logic/format";
 import { type Toast, AppProvider, type View, go, useHash, viewOf } from "./state/app";
 import { type Connection, watchConnection } from "./state/connection";
@@ -39,18 +39,26 @@ export function App() {
   const say = useCallback((t: Toast) => setToast({ ...t, key: ++count.current }), []);
   const fail = useCallback((e: unknown) => say({ text: messageOf(e), tone: "bad" }), [say]);
   const closeToast = useCallback(() => setToast(null), []);
+  const readSetup = useCallback(
+    async (from: Api) => {
+      const s = await from.setup();
+      setSetup(s);
+      if (s.active_download) jobs.follow(from, DOWNLOADS, s.active_download);
+      return s;
+    },
+    [jobs],
+  );
   const reloadSetup = useCallback(async () => {
-    if (api) setSetup(await api.setup());
-  }, [api]);
+    if (api) await readSetup(api);
+  }, [api, readSetup]);
 
   useEffect(() => {
     if (!api) return;
     recorder.use(api);
-    void api.setup().then((s) => {
-      setSetup(s);
+    void readSetup(api).then((s) => {
       if (missing(s).length > 0 && window.localStorage.getItem(SETUP_LATER) === null && viewOf(window.location.hash).kind === "home") go({ kind: "setup" });
     }, fail);
-  }, [api, recorder, fail]);
+  }, [api, recorder, readSetup, fail]);
 
   useEffect(() => {
     jobs.onEnd = (key) => {

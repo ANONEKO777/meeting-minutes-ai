@@ -25,7 +25,8 @@ LLM = "qwen3-8b-q4_k_m"
 
 
 class Job:
-    def __init__(self, work: Work) -> None:
+    def __init__(self, job_id: str, work: Work) -> None:
+        self.id = job_id
         self.cancel = threading.Event()
         self.seen: list[tuple[str, float, float]] = []
         self._end = ""
@@ -44,6 +45,10 @@ class Job:
     def progress(self, step: str, fraction: float, overall: float) -> None:
         self.seen.append((step, fraction, overall))
 
+    @property
+    def finished(self) -> bool:
+        return not self._thread.is_alive()
+
     def end(self) -> str:
         """`done`, `cancelled` or the code of the failure."""
         self._thread.join(20)
@@ -54,10 +59,10 @@ class Jobs:
     def __init__(self) -> None:
         self.started: dict[str, Job] = {}
 
-    def start(self, work: Work) -> str:
-        job_id = f"job-{len(self.started)}"
-        self.started[job_id] = Job(work)
-        return job_id
+    def start(self, work: Work) -> Job:
+        job = Job(f"job-{len(self.started)}", work)
+        self.started[job.id] = job
+        return job
 
 
 @pytest.fixture
@@ -183,6 +188,21 @@ def test_a_cancel_ends_a_running_download_and_a_waiting_one(
 
     server.pause_s = 0
     assert jobs.started[ask(client, LLM)].end() == "done"
+
+
+def test_a_page_that_is_loaded_again_finds_the_download_that_is_on(
+    client: TestClient, jobs: Jobs, server: Server
+) -> None:
+    def active() -> str | None:
+        return call(client, "/api/setup")[1]["active_download"]
+
+    assert active() is None
+    server.pause_s = 0.05
+    job_id = ask(client, LLM)
+    assert active() == job_id
+    jobs.started[job_id].cancel.set()
+    jobs.started[job_id].end()
+    assert active() is None
 
 
 @pytest.mark.parametrize("ids", [[], ["no-such-model"], ["llama.cpp-b12068-macos-metal"]])

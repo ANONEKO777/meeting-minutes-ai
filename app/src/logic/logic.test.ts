@@ -16,7 +16,7 @@ const note = (id: string, text: string, evidence: string[]) => ({ id, text, evid
 
 const detail = readDetail(
   {
-    meeting: { id: "m", title: "週會", created_at: "2026-12-22T10:00:00+08:00", duration_ms: 60000, source: "imported", state: "done", speaker_count: null, series_id: null },
+    meeting: { id: "m", title: "週會", created_at: "2026-12-22T10:00:00+08:00", duration_ms: 60000, source: "imported", state: "done", speaker_count: null, series_id: null, last_run: null },
     transcript: {
       speakers: [
         { id: "a", label: "說話者 1", name: "小王" },
@@ -172,8 +172,7 @@ describe("job events", () => {
     expect(onJobEvent(start, "status", { status: "running" })).toMatchObject({ kind: "running", overall: 0 });
     const running = onJobEvent(start, "progress", { step: "asr", fraction: 0.5, overall: 0.3 });
     expect(running).toEqual({ kind: "running", step: "asr", fraction: 0.5, overall: 0.3 });
-    expect(onJobEvent(running, "done", { skipped: ["diarize"] })).toEqual({ kind: "done", skipped: ["diarize"] });
-    expect(onJobEvent(running, "done", {})).toEqual({ kind: "done", skipped: [] });
+    expect(onJobEvent(running, "done", { skipped: ["diarize"] })).toEqual({ kind: "done" });
     expect(onJobEvent(running, "failed", { error: { code: "x", message: "記憶體不足" } })).toEqual({ kind: "failed", message: "記憶體不足" });
     expect(onJobEvent(running, "failed", { code: "x", message: "記憶體不足" })).toEqual({ kind: "failed", message: "記憶體不足" });
   });

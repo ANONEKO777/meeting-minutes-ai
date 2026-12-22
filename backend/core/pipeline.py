@@ -28,6 +28,7 @@ from backend.core.merge import merge, whole_track
 from backend.core.model import (
     SCHEMA_VERSION,
     AsrSegment,
+    LastRun,
     Meeting,
     MeetingSource,
     MeetingState,
@@ -338,6 +339,7 @@ def start(
 ) -> Job:
     """Queue a run. `from_step` repeats that step and all after it, whatever is kept."""
     before = store.meeting(meeting_id).state
+    skipped: tuple[Step, ...] = ()
 
     def admit() -> None:
         nonlocal before
@@ -346,11 +348,17 @@ def start(
             raise AppError("still_recording", "這場會議還在錄音，請先停止錄音。", status=409)
         store.update(meeting_id, lambda m: replace(m, state=MeetingState.PROCESSING))
 
-    def settle(status: JobStatus) -> None:
+    def settle(status: JobStatus, problem: str | None) -> None:
         ended = {JobStatus.DONE: MeetingState.DONE, JobStatus.FAILED: MeetingState.FAILED}
-        store.update(meeting_id, lambda m: replace(m, state=ended.get(status, before)))
+        if status in ended:
+            run = LastRun(skipped, problem)
+            store.update(meeting_id, lambda m: replace(m, state=ended[status], last_run=run))
+        else:
+            store.update(meeting_id, lambda m: replace(m, state=before))
 
     def work(job: Job) -> Mapping[str, object]:
+        nonlocal skipped
+
         def report(step: Step, fraction: float) -> None:
             earlier = sum(_SHARE[s] for s in _STEPS[: _STEPS.index(step)])
             job.progress(step, fraction, earlier + _SHARE[step] * fraction)
@@ -358,6 +366,7 @@ def start(
         run = _Run(store, store.meeting(meeting_id), ports, report, job.cancel)
         if from_step is not None:
             run.cache.expire(from_step)
-        return {"skipped": [step.value for step in run.go()]}
+        skipped = tuple(run.go())
+        return {"skipped": [step.value for step in skipped]}
 
     return jobs.submit(work, meeting_id=meeting_id, admit=admit, settle=settle)

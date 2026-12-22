@@ -74,7 +74,7 @@ export function MeetingScreen({ id }: { readonly id: MeetingId }) {
 function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail; readonly setDetail: (d: MeetingDetail) => void; readonly reload: () => Promise<void> }) {
   const { api, online, jobs, player, recorder, fail, toast } = useApp();
   const { meeting, transcript, minutes } = detail;
-  const { id } = meeting;
+  const { id, last_run } = meeting;
   const job = useStorePart(jobs.states, (s) => s[id]);
   const [tab, setTab] = useState<Tab>("transcript");
   const [query, setQuery] = useState("");
@@ -216,8 +216,8 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
       </Top>
 
       {running && transcript && <Rerun job={job} />}
-      {!running && job?.kind === "done" && job.skipped.length > 0 && <Skipped steps={job.skipped} />}
-      {!running && meeting.state === "failed" && transcript && <Failed job={job} onAgain={() => void run()} online={online} />}
+      {!running && meeting.state === "done" && last_run && last_run.skipped.length > 0 && <Skipped steps={last_run.skipped} />}
+      {!running && meeting.state === "failed" && transcript && <Failed problem={last_run?.problem} onAgain={() => void run()} online={online} />}
 
       {transcript ? (
         <>
@@ -243,7 +243,7 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
           {running ? (
             <Processing job={job} onCancel={() => detail.active_job && void api.cancelJob(detail.active_job).catch(fail)} />
           ) : meeting.state === "failed" ? (
-            <Failed job={job} onAgain={() => void run()} online={online} />
+            <Failed problem={last_run?.problem} onAgain={() => void run()} online={online} />
           ) : (
             <Empty title={meeting.state === "recording" ? "這段錄音中斷過" : "這場會議還沒整理"}>
               <p>{meeting.state === "recording" ? "已經錄下來的聲音都還在，可以直接整理。" : "整理之後會有逐字稿和會議紀錄。"}</p>
@@ -304,8 +304,8 @@ function Rerun({ job }: { readonly job: JobState | undefined }) {
   );
 }
 
-function Skipped({ steps }: { readonly steps: readonly string[] }) {
-  const names = steps.map(stepOf).flatMap((s) => (s ? [`「${STEP_NAMES[s]}」`] : []));
+function Skipped({ steps }: { readonly steps: readonly Step[] }) {
+  const names = steps.map((s) => `「${STEP_NAMES[s]}」`);
   return (
     <Notice tone="warn" action={<Button onClick={() => go({ kind: "settings" })}>看缺少的模型</Button>}>
       <strong>有些步驟沒有做：{names.join("、")}。</strong>
@@ -314,7 +314,7 @@ function Skipped({ steps }: { readonly steps: readonly string[] }) {
   );
 }
 
-function Failed({ job, onAgain, online }: { readonly job: JobState | undefined; readonly onAgain: () => void; readonly online: boolean }) {
+function Failed({ problem, onAgain, online }: { readonly problem: string | null | undefined; readonly onAgain: () => void; readonly online: boolean }) {
   return (
     <Notice
       tone="bad"
@@ -325,7 +325,7 @@ function Failed({ job, onAgain, online }: { readonly job: JobState | undefined; 
       }
     >
       <strong>這場會議沒有整理完。</strong>
-      {job?.kind === "failed" ? job.message : "錄音還在，已經做完的部分也會留著。"}
+      {problem ?? "錄音還在，已經做完的部分也會留著。"}
     </Notice>
   );
 }

@@ -115,7 +115,9 @@ def test_a_failed_run_says_why_and_goes_on_from_there(tmp_path: Path) -> None:
         kind, data = api.process(meeting)
         assert kind == "failed"
         assert data["error"] == {"code": "diarizer_missing", "message": "沒有模型"}
-        assert api.detail(meeting)["meeting"]["state"] == "failed"
+        ended = api.detail(meeting)["meeting"]
+        assert ended["state"] == "failed"
+        assert ended["last_run"] == {"skipped": [], "problem": "沒有模型"}
         engines.fail.clear()
         engines.ran.clear()
         assert api.process(meeting)[0] == "done"
@@ -128,9 +130,11 @@ def test_without_a_minutes_writer_the_step_is_reported_as_skipped(tmp_path: Path
         meeting = api.imported(tmp_path)
         kind, data = api.process(meeting)
         assert (kind, data["skipped"]) == ("done", ["minutes"])
+        assert api.detail(meeting)["meeting"]["last_run"]["skipped"] == ["minutes"]
         assert api.detail(meeting)["minutes"] is None
         engines.minutes = True
         assert api.process(meeting)[1]["skipped"] == []
+        assert api.detail(meeting)["meeting"]["last_run"] == {"skipped": [], "problem": None}
         assert api.detail(meeting)["minutes"]["summary"] == "摘要"
 
 

@@ -40,6 +40,13 @@ export type ActionStatus = (typeof ACTION_STATUSES)[number];
 export const EXPORT_FORMATS = ["md", "docx", "srt", "vtt", "mindmap.md"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
+/** How the last run that was not cancelled ended. */
+export interface LastRun {
+  /** The steps that were left out because something they need is not installed. */
+  readonly skipped: readonly Step[];
+  readonly problem: string | null;
+}
+
 export interface Meeting {
   readonly id: MeetingId;
   readonly title: string;
@@ -49,6 +56,7 @@ export interface Meeting {
   readonly state: MeetingState;
   readonly speaker_count: number | null;
   readonly series_id: string | null;
+  readonly last_run: LastRun | null;
 }
 
 export interface Speaker {
@@ -137,6 +145,7 @@ export const readMeeting = object<Meeting>({
   state: oneOf(MEETING_STATES),
   speaker_count: orNull(number),
   series_id: orNull(text),
+  last_run: orNull(object<LastRun>({ skipped: list(oneOf(STEPS)), problem: orNull(text) })),
 });
 
 const readTranscript = object<Transcript>({
