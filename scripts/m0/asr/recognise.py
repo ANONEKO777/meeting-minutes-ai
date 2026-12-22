@@ -116,6 +116,8 @@ def main() -> int:
         for key, piece, (start, end) in pieces:
             heard.setdefault(key, []).extend(parse(folder / f"{piece}.json", start))
             kept["audio_ms"] += end - start
+    if config.aligner and not any(item.words for items in heard.values() for item in items):
+        raise RuntimeError("the aligner gave no word times at all")
     save_run(name, {"config": options.config, **kept}, heard)
     shutil.rmtree(folder)
     return MORE if len(left) > len(now) else 0

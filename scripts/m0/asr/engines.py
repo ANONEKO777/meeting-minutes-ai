@@ -73,7 +73,8 @@ def command(config: Config, names: list[str], terms: str | None) -> list[str]:
     else:
         line = [str(CRISPASR), "--backend", "qwen3", "-m", str(config.model), "-l", "zh", "-ojf"]
         if config.aligner:
-            line += ["-am", str(ALIGNER), "--strict-pipeline"]
+            # Not --strict-pipeline: it fails the run when one short piece gets no word times.
+            line += ["-am", str(ALIGNER)]
         if config.cpu:
             line += ["--gpu-backend", "cpu", "-t", "8"]
         if terms:
