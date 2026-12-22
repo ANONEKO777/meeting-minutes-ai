@@ -1,2 +1,1 @@
-export const answer: number = "43";
-import "./missing";
+export const answer: number = 42;
