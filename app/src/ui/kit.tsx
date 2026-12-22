@@ -206,9 +206,16 @@ export interface EditorAction {
   readonly at: (text: string, caret: number) => (() => void) | null;
 }
 
+/** What can be done with the whole text while it is open, wherever the cursor is. */
+export interface TextAction {
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly run: (text: string) => void;
+}
+
 /**
  * A text box as tall as its text. Enter saves, Escape puts the old text back, and leaving it saves.
- * `action` runs with the command key and Enter, or with its button, and takes the place of saving.
+ * `action` runs with the command key and Enter, or with its button, and takes the place of saving. So does `also`.
  */
 export function TextEditor(props: {
   readonly value: string;
@@ -217,8 +224,9 @@ export function TextEditor(props: {
   readonly onSave: (text: string) => void;
   readonly onClose: () => void;
   readonly action?: EditorAction;
+  readonly also?: TextAction | null;
 }) {
-  const { action } = props;
+  const { action, also } = props;
   const [text, setText] = useState(props.value);
   const [caret, setCaret] = useState(props.value.length);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -230,13 +238,13 @@ export function TextEditor(props: {
     if (save && next !== props.value.trim()) props.onSave(next);
     props.onClose();
   };
-  const act = () => {
-    const run = action?.at(text, box.current?.selectionStart ?? 0);
+  const act = (run: (() => void) | null | undefined) => {
     if (done.current || !run) return;
     done.current = true;
     run();
     props.onClose();
   };
+  const atCursor = () => act(action?.at(text, box.current?.selectionStart ?? 0));
   const possible = action?.at(text, caret) != null;
   return (
     <>
@@ -257,7 +265,7 @@ export function TextEditor(props: {
             if (composing(e)) return;
             if (e.key === "Enter" || e.key === "Escape") {
               e.preventDefault();
-              if (action && e.key === "Enter" && hasCommandKey(e)) act();
+              if (action && e.key === "Enter" && hasCommandKey(e)) atCursor();
               else finish(e.key === "Enter");
             }
           }}
@@ -266,11 +274,17 @@ export function TextEditor(props: {
       {action && (
         // A press must not take the focus, because that would end the writing. `disabled` would let it through to the row.
         <div className="editor-action" onMouseDown={(e) => e.preventDefault()}>
-          <Button aria-disabled={!possible} onClick={act}>
+          <Button aria-disabled={!possible} onClick={atCursor}>
             {action.icon}
             {action.label}
             <kbd>{COMMAND_KEY[OS]}Enter</kbd>
           </Button>
+          {also && (
+            <Button onClick={() => act(() => also.run(text))}>
+              {also.icon}
+              {also.label}
+            </Button>
+          )}
           {!possible && <span className="hint">{action.hint}</span>}
         </div>
       )}

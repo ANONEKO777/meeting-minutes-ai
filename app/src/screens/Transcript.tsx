@@ -1,14 +1,14 @@
 import { type KeyboardEvent, type MouseEvent, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown, ChevronUp, Gavel, ListTodo, LocateFixed, Pencil, Scissors, Search, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Gavel, ListTodo, LocateFixed, Merge, Pencil, Scissors, Search, X } from "lucide-react";
 import { COMMAND_KEY, OS, hasCommandKey } from "../api/platform";
 import { type MeetingId, type Minutes, type Speaker, type SpeakerId, type Transcript, type Utterance, type UtteranceId, readItemId, readUtteranceId } from "../api/types";
-import { type Cut, addItem, citeBothHalves, cutAt, editLine, mergeOwner, mergeSpeakers, renameSpeaker, splitLine } from "../logic/edits";
+import { type Cut, addItem, citeBothHalves, citeKeptLine, cutAt, editLine, joinLines, mergeOwner, mergeSpeakers, renameSpeaker, splitLine } from "../logic/edits";
 import { clock, nameOf, slotOf, speakerName } from "../logic/format";
-import { findLines, lineAt, pieces } from "../logic/lines";
+import { type Next, findLines, lineAt, nextOf, pieces } from "../logic/lines";
 import { useApp } from "../state/app";
 import { usePlayer } from "../state/player";
-import { Button, Dialog, IconButton, type MenuEntry, TextEditor, composing, cx, openMenu } from "../ui/kit";
+import { Button, Dialog, IconButton, type MenuEntry, type TextAction, TextEditor, composing, cx, openMenu } from "../ui/kit";
 import type { Editing } from "./Meeting";
 import { Speakers } from "./Speakers";
 
@@ -29,6 +29,18 @@ const BLOCK = 50;
 
 const rowId = (i: number) => `line-${i}`;
 
+const QUOTE = 12;
+const quote = (text: string) => {
+  const chars = [...text.trim()];
+  return `「${chars.length > QUOTE ? `${chars.slice(0, QUOTE).join("")}…` : chars.join("")}」`;
+};
+
+/** Two lines that a person has to look at before they become one. */
+interface Joining {
+  readonly line: Utterance;
+  readonly next: Next;
+}
+
 export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery, visible, onShow }: Props) {
   const { api, player, toast } = useApp();
   const { speakers, utterances: lines } = transcript;
@@ -39,6 +51,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
   const [active, setActive] = useState(() => Math.max(0, current));
   const [writing, setWriting] = useState(-1);
   const [renaming, setRenaming] = useState<Speaker | null>(null);
+  const [joining, setJoining] = useState<Joining | null>(null);
   const [follow, setFollow] = useState(true);
   const blocks = useMemo(() => Array.from({ length: Math.ceil(lines.length / BLOCK) }, (_, b) => b * BLOCK), [lines.length]);
   const hits = useMemo(() => findLines(lines, query), [lines, query]);
@@ -105,8 +118,10 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
   const lineMenu = (anchor: HTMLElement, i: number) => {
     const line = lines[i];
     if (!line) return;
+    const next = joinAction(i);
     openMenu(anchor, "這一句", [
       { label: "修改文字或切成兩句", icon: <Pencil size={15} />, disabled: editing.locked, run: () => setWriting(i) },
+      { label: next?.label ?? "和下一句合併", icon: <Merge size={15} />, disabled: editing.locked || !next, run: () => next?.run(line.text) },
       { label: "加為決議", icon: <Gavel size={15} />, disabled: editing.locked || !minutes, run: () => keep(line, "decisions") },
       { label: "加為待辦", icon: <ListTodo size={15} />, disabled: editing.locked || !minutes, run: () => keep(line, "action_items") },
     ]);
@@ -172,12 +187,13 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     },
     [api, id, editing],
   );
-  const secondHalf = useRef<UtteranceId | null>(null);
+  /** The line that gets the focus once it is there. */
+  const toFocus = useRef<UtteranceId | null>(null);
   const split = useCallback(
     (line: Utterance, { text, at }: Cut) => {
       const new_id = readUtteranceId(crypto.randomUUID(), "new line");
-      const changed = text !== line.text;
-      secondHalf.current = new_id;
+      const changed = text !== line.text.trim();
+      toFocus.current = new_id;
       editing.transcript(
         (t) => splitLine(changed ? editLine(t, line.id, { text }) : t, line.id, at, new_id),
         async () => {
@@ -189,10 +205,39 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     },
     [api, id, editing],
   );
+  /** `text` is what stands in the open editor, or null when the line stays as it is. */
+  const joinNow = (line: Utterance, next: Utterance, text: string | null) => {
+    toFocus.current = line.id;
+    editing.transcript(
+      (t) => joinLines(text === null ? t : editLine(t, line.id, { text }), line.id, next.id),
+      async () => {
+        if (text !== null) await api.editLine(id, line.id, { text });
+        await api.joinLines(id, line.id, next.id);
+      },
+      (m) => citeKeptLine(m, next.id, line.id),
+    );
+  };
+  const joinAction = (i: number): TextAction | null => {
+    const line = lines[i];
+    const next = nextOf(lines, i);
+    if (!line || !next) return null;
+    const run = (written: string) => {
+      const text = written.trim() === "" || written.trim() === line.text.trim() ? null : written.trim();
+      if (line.speaker_id === next.line.speaker_id && next.passed === 0) return joinNow(line, next.line, text);
+      if (text !== null) saveText(line, text);
+      setJoining({ line, next });
+    };
+    return { label: `和下一句合併：${quote(next.line.text)}`, icon: <Merge size={15} />, run };
+  };
+  const stopJoining = () => {
+    const i = lines.findIndex((l) => l.id === joining?.line.id);
+    setJoining(null);
+    window.setTimeout(() => document.getElementById(rowId(i))?.focus({ preventScroll: true }));
+  };
   useEffect(() => {
-    const i = lines.findIndex((l) => l.id === secondHalf.current);
+    const i = lines.findIndex((l) => l.id === toFocus.current);
     if (i < 0) return;
-    secondHalf.current = null;
+    toFocus.current = null;
     focusRow(i);
   }, [lines]);
   useEffect(() => {
@@ -227,6 +272,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
                     query={hitSet.has(i) ? query : ""}
                     found={i === hits[hit]}
                     writing={i === writing}
+                    also={i === writing ? joinAction(i) : null}
                     onSave={saveText}
                     onSplit={split}
                     onClose={stopWriting}
@@ -245,6 +291,36 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
       </div>
       <Speakers transcript={transcript} locked={editing.locked} onRename={rename} onMerge={merge} />
       {renaming && <RenameSpeaker speaker={renaming} onClose={() => setRenaming(null)} onSave={(name) => rename(renaming.id, name)} />}
+      {joining && (
+        <Dialog
+          title="和下一句合併？"
+          onClose={stopJoining}
+          footer={
+            <>
+              <Button onClick={stopJoining}>取消</Button>
+              <Button
+                look="main"
+                type="submit"
+                data-testid="confirm-join"
+                onClick={() => {
+                  setJoining(null);
+                  joinNow(joining.line, joining.next.line, null);
+                }}
+              >
+                合併
+              </Button>
+            </>
+          }
+        >
+          <p>下一句是{quote(joining.next.line.text)}。</p>
+          {joining.line.speaker_id !== joining.next.line.speaker_id && (
+            <p>
+              這一句的說話者是「{nameOf(speakers, joining.line.speaker_id)}」，下一句是「{nameOf(speakers, joining.next.line.speaker_id)}」。合併後整句都算「{nameOf(speakers, joining.line.speaker_id)}」說的。
+            </p>
+          )}
+          {joining.next.passed > 0 && <p>兩句中間還有另一方說的 {joining.next.passed} 句話，合併後會排到這一句後面。</p>}
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -279,13 +355,14 @@ interface RowProps {
   readonly query: string;
   readonly found: boolean;
   readonly writing: boolean;
+  readonly also: TextAction | null;
   readonly onSave: (line: Utterance, text: string) => void;
   readonly onSplit: (line: Utterance, cut: Cut) => void;
   readonly onClose: (i: number) => void;
 }
 
 /** One of up to thousands, so it has few elements and no handlers of its own: the list reads `data-do`. */
-const Row = memo(function Row({ i, line, name, slot, first, current, active, query, found, writing, onSave, onSplit, onClose }: RowProps) {
+const Row = memo(function Row({ i, line, name, slot, first, current, active, query, found, writing, also, onSave, onSplit, onClose }: RowProps) {
   return (
     <li id={rowId(i)} data-line={i} tabIndex={active ? 0 : -1} aria-current={current || undefined} className={cx("line", first && "first", current && "current", found && "found")}>
       <button type="button" className="time" data-do="play" tabIndex={-1} aria-label={`從 ${clock(line.start_ms)} 播放`}>
@@ -300,6 +377,7 @@ const Row = memo(function Row({ i, line, name, slot, first, current, active, que
           value={line.text}
           onSave={(text) => onSave(line, text)}
           onClose={() => onClose(i)}
+          also={also}
           action={{
             label: "從這裡切成兩句",
             hint: "這一句有兩個人說話？先把游標移到第二個人開始說的地方。",

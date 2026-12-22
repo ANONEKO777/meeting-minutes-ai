@@ -119,6 +119,9 @@ export class Api {
   async splitLine(id: MeetingId, line: UtteranceId, at: number, new_id: UtteranceId): Promise<void> {
     await this.send("POST", `/api/meetings/${id}/utterances/${line}/split`, { at, new_id });
   }
+  async joinLines(id: MeetingId, line: UtteranceId, next_id: UtteranceId): Promise<void> {
+    await this.send("POST", `/api/meetings/${id}/utterances/${line}/join`, { next_id });
+  }
   async saveMinutes(id: MeetingId, minutes: Minutes): Promise<void> {
     await this.send("PUT", `/api/meetings/${id}/minutes`, minutes);
   }

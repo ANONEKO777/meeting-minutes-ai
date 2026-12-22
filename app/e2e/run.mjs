@@ -340,6 +340,85 @@ const LANES = {
     assert.match(await sources.nth(1).getAttribute("title"), /：好，我同意$/);
     await until("the backend agrees", async () => (await mock.record("m-week")).minutes.decisions[0].evidence.length === 2);
   },
+  "transcript: join a line with the next one, with the mouse and with the keyboard": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const lines = async () => (await mock.record("m-week")).transcript.utterances;
+    const before = await lines();
+    const speaker = (i) => before[i].speaker_id;
+    const box = s.p.getByLabel("這一句的文字");
+    const dialog = s.p.getByRole("dialog", { name: "和下一句合併？" });
+    const focused = (i) => () => s.p.evaluate((id) => document.activeElement?.id === id, `line-${i}`);
+
+    await line(s, 235).locator(".said").dblclick();
+    await box.fill("好 我來寫 API 文件");
+    await caretTo(s, 7);
+    await s.p.getByRole("button", { name: /從這裡切成兩句/ }).click();
+    await until("the line is cut inside a word", async () => (await lines())[236].text === "PI 文件");
+    await until("the second half has the focus", focused(236));
+    await line(s, 235).locator(".said").dblclick();
+    await s.p.getByRole("button", { name: "和下一句合併：「PI 文件」" }).click();
+    await until("the cut is taken back", async () => (await lines()).length === 620);
+    assert.deepEqual((await lines())[235], { ...before[235], text: "好 我來寫 API 文件", origin: "user" });
+    assert.equal(await line(s, 235).locator(".said").textContent(), "好 我來寫 API 文件");
+    await until("the line has the focus", focused(235));
+
+    const same = before.findIndex((u, i) => i > 235 && u.speaker_id === speaker(i + 1));
+    for (let i = 235; i < same; i++) await s.p.keyboard.press("ArrowDown");
+    await until("the arrows reach the line", focused(same));
+    for (const key of ["Tab", "Tab", "Enter"]) await s.p.keyboard.press(key);
+    await s.p.getByRole("menuitem", { name: /^和下一句合併：「/ }).waitFor();
+    await s.p.keyboard.press("ArrowDown");
+    await s.p.keyboard.press("Enter");
+    await until("two lines of one person become one at once", async () => (await lines()).length === 619);
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual([(await lines())[same].id, (await lines())[same].end_ms], [before[same].id, before[same + 1].end_ms]);
+    await until("the joined line has the focus", focused(same));
+
+    const now = await lines();
+    const twice = now.findIndex((u, i) => i > same && u.speaker_id === now[i + 1].speaker_id && u.speaker_id === now[i + 2].speaker_id);
+    for (let i = same; i < twice; i++) await s.p.keyboard.press("ArrowDown");
+    await until("the arrows reach the line", focused(twice));
+    await line(s, twice).locator(".said").dblclick();
+    await s.p.getByRole("button", { name: /^和下一句合併：「/ }).dblclick();
+    await until("two lines are one", async () => (await lines()).length === 618);
+    await s.p.waitForTimeout(300);
+    assert.deepEqual([(await lines()).length, await box.count(), await dialog.count()], [618, 0, 0], "a double press takes one line and opens nothing");
+
+    const other = before.findIndex((u, i) => i > 9 && u.speaker_id && speaker(i + 1) && u.speaker_id !== speaker(i + 1));
+    const open = async () => {
+      await line(s, other).hover();
+      await line(s, other).getByRole("button", { name: "這一句的動作" }).click();
+      await s.p.getByRole("menuitem", { name: /^和下一句合併/ }).click();
+      await dialog.getByText(/合併後整句都算「.+」說的/).waitFor();
+    };
+    await open();
+    await s.p.keyboard.press("Enter");
+    await dialog.waitFor({ state: "detached" });
+    assert.equal((await lines()).length, 618, "Enter alone joins nothing that two people said");
+    await until("the line has the focus after cancelling", focused(other));
+    await open();
+    await s.id("confirm-join").click();
+    await until("they are joined after a yes", async () => (await lines()).length === 617);
+    assert.equal((await lines())[other].speaker_id, speaker(other));
+
+    await line(s, 616).hover();
+    await line(s, 616).getByRole("button", { name: "這一句的動作" }).click();
+    assert.equal(await s.p.getByRole("menuitem", { name: "和下一句合併" }).isDisabled(), true, "the last line has no next one");
+  },
+  "transcript: a decision about a line that is joined points at the kept one": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const { transcript, minutes } = await mock.record("m-week");
+    const i = transcript.utterances.findIndex((u) => u.id === minutes.decisions[0].evidence[0]) - 1;
+    await line(s, i).hover();
+    await line(s, i).getByRole("button", { name: "這一句的動作" }).click();
+    await s.p.getByRole("menuitem", { name: /^和下一句合併/ }).click();
+    if (transcript.utterances[i].speaker_id !== transcript.utterances[i + 1].speaker_id) await s.id("confirm-join").click();
+    await until("the backend has it", async () => (await mock.record("m-week")).minutes.decisions[0].evidence[0] === transcript.utterances[i].id);
+    await tab(s, "會議紀錄");
+    const sources = s.id("item-d1").getByRole("button", { name: /聽原話/ });
+    assert.equal(await sources.count(), 1);
+    assert.ok((await sources.getAttribute("title")).includes(transcript.utterances[i].text));
+  },
   "transcript: search": async (s) => {
     await s.open("meeting/m-week");
     await s.id("lines").waitFor();
