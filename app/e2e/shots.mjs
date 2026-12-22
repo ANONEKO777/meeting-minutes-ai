@@ -1,0 +1,178 @@
+// Pictures of every screen, light and dark, in the two window sizes.
+//   node e2e/shots.mjs <folder> [edge|webkit] [name filter]
+import { join } from "node:path";
+import { BROWSERS, folder, openPage, servePage, startMock } from "./lib.mjs";
+
+const [out, which = "edge", only = ""] = process.argv.slice(2);
+if (!out) throw new Error("usage: shots.mjs <folder> [edge|webkit] [name filter]");
+folder(out);
+
+const menu = (s, name) => s.p.getByRole("menuitem", { name });
+const play = async (s) => {
+  await s.p.locator("[data-line='7'] .time").click();
+  await s.p.waitForTimeout(500);
+};
+const SCREENS = {
+  "01-meetings": async (s, mock) => {
+    await mock.control({ stepMs: 4000 });
+    await s.open("");
+    await s.p.locator("[data-testid=meeting-m-ready] button", { hasText: "開始整理" }).click();
+    await s.p.waitForTimeout(6000);
+  },
+  "02-meetings-empty": async (s, mock) => {
+    await mock.control({ empty: true });
+    await s.open("");
+  },
+  "03-import": async (s) => {
+    await s.open("");
+    await s.id("import").click();
+  },
+  "04-record-prepare": (s) => s.open("record"),
+  "05-record-ask": async (s, mock) => {
+    await mock.control({ microphone: "permission_needed", output: "permission_needed", app: "unsupported" });
+    await s.open("record");
+  },
+  "06-record-refused": async (s, mock) => {
+    await mock.control({ microphone: "permission_refused", output: "permission_refused", app: "unsupported" });
+    await s.open("record");
+  },
+  "07-record-unsupported": async (s, mock) => {
+    await mock.control({ microphone: "unsupported", output: "unsupported", app: "unsupported" });
+    await s.open("record");
+  },
+  "08-recording": async (s, mock) => {
+    await mock.control({ captionMs: 120 });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.waitForTimeout(5200);
+  },
+  "09-recording-no-captions": async (s, mock) => {
+    await mock.control({ liveFails: true });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.waitForTimeout(800);
+  },
+  "10-processing": async (s, mock) => {
+    await mock.control({ captionMs: 60 });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.waitForTimeout(2500);
+    await s.id("stop-recording").click();
+    await s.p.waitForTimeout(3600);
+  },
+  "11-failed": (s) => s.open("meeting/m-failed"),
+  "12-transcript": async (s) => {
+    await s.open("meeting/m-week");
+    await play(s);
+    await s.p.hover("[data-line='4'] .said");
+  },
+  "13-transcript-search": async (s) => {
+    await s.open("meeting/m-week");
+    await s.id("search").fill("api");
+  },
+  "14-transcript-edit": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.locator("[data-line='8'] .said").dblclick();
+  },
+  "15-speaker-menu": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.locator(".line.first .who").nth(1).click();
+  },
+  "16-minutes": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.getByRole("tab", { name: "會議紀錄" }).click();
+  },
+  "17-mindmap": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.getByRole("tab", { name: "心智圖" }).click();
+  },
+  "18-stats": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.getByRole("tab", { name: "發言統計" }).click();
+  },
+  "19-export-menu": async (s) => {
+    await s.open("meeting/m-week");
+    await s.id("export").click();
+    await menu(s, "字幕（SRT）").waitFor();
+  },
+  "20-first-start": async (s, mock) => {
+    await mock.control({ setup: "missing" });
+    await s.open("setup");
+  },
+  "21-downloading": async (s, mock) => {
+    await mock.control({ setup: "missing", stepMs: 6000 });
+    await s.open("setup");
+    await s.id("download").click();
+    await s.p.waitForTimeout(3000);
+  },
+  "22-settings": async (s) => {
+    await s.open("settings");
+    await s.id("update-check").click();
+    await s.id("update-install").waitFor();
+  },
+  "24-recording-failed": async (s, mock) => {
+    await mock.control({ captionMs: 100 });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.waitForTimeout(1500);
+    await mock.captureFails();
+  },
+  "26-recording-notices": async (s, mock) => {
+    await mock.control({ captionMs: 100, microphoneGone: true });
+    await s.open("record");
+    await s.id("start-recording").click();
+    await s.p.waitForTimeout(1500);
+    await mock.captureNotice({ kind: "lost", track: "system" });
+    await mock.captureNotice({ kind: "interrupted", ms: 1_260_000 });
+    await s.p.getByText("沒有錄到").waitFor();
+  },
+  "27-steps-skipped": async (s, mock) => {
+    await mock.control({ stepMs: 100, skipped: ["minutes"] });
+    await s.open("meeting/m-ready");
+    await s.button("開始整理").click();
+    await s.p.getByText("有些步驟沒有做").waitFor();
+  },
+  "25-no-start": async (s, mock) => {
+    await mock.control({ noStart: true });
+    await s.open("");
+  },
+  "23-backend-stopped": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await s.id("lines").waitFor();
+    await mock.control({ down: true });
+    await s.p.getByText("背景服務停止了，正在重新連線").waitFor({ timeout: 15000 });
+  },
+};
+
+const page = await servePage();
+const browser = await BROWSERS[which]();
+const jobs = [];
+for (const colorScheme of ["light", "dark"]) {
+  for (const [width, height] of [
+    [1360, 860],
+    [960, 600],
+  ]) {
+    jobs.push(async () => {
+      const mock = await startMock();
+      const s = await openPage(browser, page, mock, { colorScheme, viewport: { width, height } });
+      for (const [name, prepare] of Object.entries(SCREENS)) {
+        if (!name.includes(only)) continue;
+        await mock.reset();
+        try {
+          await prepare(s, mock);
+          await s.p.waitForTimeout(350);
+        } catch (e) {
+          console.log(`FAIL ${name} ${colorScheme} ${width}: ${String(e).split("\n")[0]}`);
+        }
+        await s.p.screenshot({ path: join(out, `${name}-${colorScheme}-${width}.png`) });
+      }
+      if (s.errors.length + s.outside.length > 0) console.log("page errors", s.errors, "outside requests", s.outside);
+      await s.close();
+      mock.close();
+    });
+  }
+}
+await Promise.all(jobs.map((run) => run()));
+await browser.close();
+await page.close();
+console.log("done");
