@@ -143,10 +143,10 @@ class MinutesWriter(Protocol):
 | `list_capture_sources` | `{microphone_access, output_access, app_access, microphones:[{id,name}], outputs:[{id,name}], apps:[{id,name,playing}]}`。`*_access` 是 `granted`、`permission_needed`、`permission_refused`、`unsupported` 其中之一。id 都是字串 |
 | `start_capture` | `{folder, microphone: id｜null, system: {kind:"output"｜"app", id}｜null}` |
 | `stop_capture` | `{duration_ms, dropped_ms, problem}`。`problem` 是 `{code,message}` 或 null，說明錄音為什麼提早結束；已寫入的部分會保留 |
-| `capture_status` | 進行中的錄音 `{folder, elapsed_ms, microphone, system}`，沒有在錄音時是 null。頁面重新載入後用它找回錄音 |
+| `capture_status` | 進行中的錄音 `{folder, elapsed_ms, microphone, system}`，沒有在錄音時是 null。正在開始或停止、一秒內還不能確定時，錯誤是 `capture.changing`，頁面要稍後再問。頁面重新載入後用它找回錄音 |
 | `stop_and_close` | 停止錄音並關閉視窗，由關閉視窗時的對話框呼叫 |
 | `capture_levels` 事件 | `{mic, system}`，0 到 1，每 100 毫秒 |
 | `capture_notice` 事件 | 錄音繼續，但使用者該知道的事：`{kind:"lost",track}`、`{kind:"connected",track,name}`、`{kind:"interrupted",ms}` |
 | `capture_failed` 事件 | 錄音無法繼續，例如磁碟已滿。資料是錯誤的 `{code,message}`，已寫入的部分會保留 |
 | `update_check` | `{state:"upToDate"｜"notConfigured", current}` 或 `{state:"available", current, version, notes}`。`notConfigured` 表示這個版本沒有驗證更新用的公鑰 |
-| `update_install` | 安裝找到的更新，成功時 App 會重新啟動；錄音中會拒絕 |
+| `update_install` | 下載並安裝找到的更新，成功時 App 會重新啟動；錄音中會拒絕 |
