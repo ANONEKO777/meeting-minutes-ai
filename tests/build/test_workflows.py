@@ -15,10 +15,10 @@ pytestmark = pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.na
 
 def test_uses_only_runners_that_are_free_for_a_public_repository(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    named = set(re.findall(r"\b(?:windows|ubuntu|macos)-[\w.-]+", text))
-    assert named and named <= FREE_RUNNERS
-    for value in re.findall(r"runs-on:\s*(.+)", text):
-        assert value in FREE_RUNNERS or value == "${{ matrix.os }}"
+    named = re.findall(r"\b(?:runs-on|os):\s*(.+)", text)
+    runners = {name for value in named for name in re.split(r"[\[\], ]+", value) if name}
+    runners -= {"${{", "matrix.os", "}}"}
+    assert runners and runners <= FREE_RUNNERS
 
 
 def test_every_job_has_a_time_limit(path: Path) -> None:
