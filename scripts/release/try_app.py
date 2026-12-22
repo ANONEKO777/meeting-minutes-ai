@@ -58,14 +58,20 @@ def say(text: str) -> None:
 
 
 def run(command: Sequence[str | Path] | str, timeout: float = 600) -> str:
-    done = subprocess.run(
-        command if isinstance(command, str) else [str(part) for part in command],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-    )
+    try:
+        done = subprocess.run(
+            command if isinstance(command, str) else [str(part) for part in command],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as late:
+        # Here the output is bytes on Linux and macOS, whatever the encoding above says.
+        parts: list[bytes | str] = [part for part in (late.stdout, late.stderr) if part]
+        said = "".join(p.decode("utf-8", "replace") if isinstance(p, bytes) else p for p in parts)
+        raise Failed(f"{command} was still running after {timeout:.0f} s: {said[-3000:]}") from late
     if done.returncode != 0:
         said = (done.stdout + done.stderr)[-3000:]
         raise Failed(f"{command} ended with {done.returncode}: {said}")
