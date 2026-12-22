@@ -252,9 +252,7 @@ def score(engine: str, meetings: Sequence[Meeting]) -> None:
                 "a phrase": by_phrase(split),
                 "a word": split,
                 "a word, smoothed": smoothed(split),
-                "b turns": sorted(
-                    load_words(engine, meeting, f"turns-{source}"), key=lambda w: w.start
-                ),
+                "b turns": load_words(engine, meeting, f"turns-{source}"),
             }
             for way, words in ways.items():
                 hyps: dict[str, str] = defaultdict(str)

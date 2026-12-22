@@ -40,9 +40,12 @@ def main() -> None:
         )
         official = sherpa_onnx.OfflineSpeakerDiarization(config)
         started = time.perf_counter()
-        result = official.process(audio).sort_by_start_time()
+        result = official.process(audio)
         took = time.perf_counter() - started
-        theirs = [Turn(round(s.start * 1000), round(s.end * 1000), str(s.speaker)) for s in result]
+        theirs = [
+            Turn(round(s.start * 1000), round(s.end * 1000), str(s.speaker))
+            for s in result.sort_by_start_time()
+        ]
         ours = diarize(local, voices, threshold=threshold, speaker_count=count)
         der, _ = score_der(theirs, ours, seconds * 1000, collar=0, overlap=True)
         print(
