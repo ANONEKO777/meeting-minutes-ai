@@ -29,7 +29,7 @@ from threading import Event
 import numpy as np
 import opencc_purepy
 from cases import LENGTH_S, NAMES, TUNING, Said, make
-from measure import Pcm, drop_only, pcm, removed, speech, write_wav
+from measure import Pcm, SubtractOnly, drop_only, pcm, removed, speech, write_wav
 
 from backend.core.echo import EchoRemover
 from backend.core.model import AsrSegment, Span, Track
@@ -37,9 +37,9 @@ from backend.core.vad import SileroVad
 from backend.engines.crispasr import CrispAsr
 
 WAYS = {
-    "speaker-15": ("voice alone", "computer's track", "untouched", "both"),
-    "speaker-5": ("untouched", "drop only", "both", "mix"),
-    "speaker+5": ("untouched", "drop only", "both", "mix"),
+    "speaker-15": ("voice alone", "computer's track", "untouched", "subtract only", "both"),
+    "speaker-5": ("untouched", "drop only", "subtract only", "both", "mix"),
+    "speaker+5": ("untouched", "drop only", "subtract only", "both", "mix"),
 }
 MEETINGS = tuple(name for name in NAMES if name not in TUNING)
 NEAR_MS = 1000
@@ -93,6 +93,7 @@ def inputs(vad: SileroVad, wav: Path) -> tuple[list[Input], list[Span]]:
                     "computer's track": system,
                     "untouched": mic,
                     "drop only": drop_only(mic, clean),
+                    "subtract only": removed(SubtractOnly(), mic, system),
                     "both": clean,
                     "mix": both,
                 }
