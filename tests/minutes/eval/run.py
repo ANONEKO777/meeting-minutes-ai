@@ -18,14 +18,40 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 from backend.core.model import Minutes
+from backend.llm.client import Chat, Message
 from backend.llm.server import LlamaServer, LlamaSetup
 from backend.minutes.writer import Limits, write_minutes
 from tests.minutes.eval.meetings import FOLDER, load, with_noise
 from tests.minutes.eval.score import Score, score
+
+
+class Recorder:
+    """Passes requests on to the model, and writes each with its reply for a person to read."""
+
+    def __init__(self, chat: Chat, path: Path) -> None:
+        self._chat, self._path = chat, path
+        path.write_text("", "utf-8")
+
+    def __call__(
+        self,
+        messages: Sequence[Message],
+        *,
+        schema: Mapping[str, Any],
+        max_tokens: int,
+        temperature: float,
+    ) -> str:
+        began = time.monotonic()
+        reply = self._chat(messages, schema=schema, max_tokens=max_tokens, temperature=temperature)
+        with self._path.open("a", encoding="utf-8") as sink:
+            asked = "\n".join(message["content"] for message in messages[1:])
+            sink.write(f"### {time.monotonic() - began:.1f} s\n{asked}\n--- reply\n{reply}\n\n")
+        return reply
 
 
 class GpuMemory(threading.Thread):
@@ -109,7 +135,6 @@ def main() -> int:
     parser.add_argument("--only")
     parser.add_argument("--noise", action="store_true", help="score a noisy copy as well")
     parser.add_argument("--details", action="store_true")
-    parser.add_argument("--think", action="store_true")
     parser.add_argument("--block", type=int, default=Limits().block_tokens)
     parser.add_argument("--context", type=int, default=8192)
     parser.add_argument("--extra", default="", help="more options for llama-server")
@@ -143,11 +168,11 @@ def main() -> int:
             began = time.monotonic()
             minutes = write_minutes(
                 meeting.transcript,
-                client,
+                Recorder(client, options.out / f"{meeting.name}.log"),
                 keep=None,
                 progress=lambda fraction: None,
                 cancel=cancel,
-                limits=Limits(options.block, think=options.think),
+                limits=Limits(options.block),
             )
             seconds = time.monotonic() - began
             report = score(meeting, minutes)

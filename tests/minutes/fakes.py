@@ -91,6 +91,10 @@ def notes(
     }
 
 
+def _believe(item: str) -> dict[str, Any]:
+    return {"verdict": "認真"}
+
+
 class FakeModel:
     """`matters` and `notes` answer the block requests in turn; the last answer repeats. Without
     `notes` each block gets one topic that points at its last line."""
@@ -101,9 +105,11 @@ class FakeModel:
         notes: Sequence[Answer] = (),
         relation: Callable[[str, str], str] = lambda earlier, later: "不同的事",
         summary: Sequence[str] = ("摘要。",),
+        verdict: Callable[[str], dict[str, Any]] = _believe,
     ) -> None:
         self._matters, self._notes = list(matters), list(notes)
         self._relation, self._summaries = relation, list(summary)
+        self._verdict = verdict
         self.requests: list[str] = []
         self.summary_records: list[str] = []
 
@@ -114,7 +120,6 @@ class FakeModel:
         schema: Mapping[str, Any],
         max_tokens: int,
         temperature: float,
-        think: bool = False,
     ) -> str:
         asked = messages[1]["content"]
         self.requests.append(asked)
@@ -125,6 +130,9 @@ class FakeModel:
         elif "topics" in parts:
             answer = _next(self._notes) if self._notes else _one_topic(asked)
             answer = _with_quotes(answer, asked)
+        elif "verdict" in parts:
+            answer = self._verdict(asked.rsplit("\n", 1)[1])
+            answer = {"why": "", "who": None, **answer}
         elif "relation" in parts:
             earlier, later = re.findall(r"^[前後]者：(.*)$", asked, re.MULTILINE)
             answer = {"why": "", "relation": self._relation(earlier, later)}

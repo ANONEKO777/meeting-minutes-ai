@@ -45,6 +45,13 @@ def compare(
     def fits(key: Expected, item: Note | ActionItem) -> bool:
         return key.named_in(item.text) and _near(meeting, key, item.evidence)
 
+    def taken(trap: Expected, item: Note | ActionItem) -> bool:
+        """A trap with an owner is a task given to the person who turned it down."""
+        if trap.owner is None:
+            return fits(trap, item)
+        named = isinstance(item, ActionItem) and _owner_name(meeting, item) == trap.owner
+        return named and fits(trap, item)
+
     for item in items:
         shown = item.text
         if isinstance(item, ActionItem):
@@ -60,7 +67,7 @@ def compare(
             score.repeated.append(shown)
         elif any(fits(key, item) and key.only in (None, part) for key in meeting.optional):
             pass
-        elif trap := next((trap for trap in meeting.traps if fits(trap, item)), None):
+        elif trap := next((trap for trap in meeting.traps if taken(trap, item)), None):
             score.trapped.append(f"{trap.id} {trap.kind}：{shown}")
         else:
             score.invented.append(shown)

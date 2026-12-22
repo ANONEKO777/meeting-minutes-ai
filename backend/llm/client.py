@@ -41,7 +41,6 @@ class Chat(Protocol):
         schema: Mapping[str, Any],
         max_tokens: int,
         temperature: float,
-        think: bool = False,
     ) -> str: ...
 
 
@@ -71,7 +70,6 @@ class LlamaClient:
         schema: Mapping[str, Any],
         max_tokens: int,
         temperature: float,
-        think: bool = False,
     ) -> str:
         body = {
             "messages": list(messages),
@@ -79,7 +77,7 @@ class LlamaClient:
             "seed": SEED,
             "max_tokens": max_tokens,
             "response_format": {"type": "json_schema", "json_schema": {"schema": schema}},
-            "chat_template_kwargs": {"enable_thinking": think},
+            "chat_template_kwargs": {"enable_thinking": False},
         }
         status, raw = self._send(json.dumps(body, ensure_ascii=False).encode())
         if status != 200:
@@ -151,7 +149,6 @@ def ask(
     schema: Mapping[str, Any],
     max_tokens: int,
     attempts: int = 3,
-    think: bool = False,
 ) -> T:
     """The first reply `parse` accepts. The last `ReplyError` is raised when none is.
 
@@ -166,7 +163,6 @@ def ask(
                     schema=schema,
                     max_tokens=max_tokens,
                     temperature=0.0 if attempt == 1 else 0.4,
-                    think=think,
                 )
             )
         except ReplyError as exc:

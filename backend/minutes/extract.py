@@ -19,7 +19,6 @@ R = TypeVar("R")
 
 NOTES_TOKENS = 1800
 MATTERS_TOKENS = 2600
-THINK_TOKENS = 2500
 _AGREED = "拍板"
 _TAKEN = ("本人答應", "主持人指派")
 _TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
@@ -27,7 +26,7 @@ _LONGEST_TERM = 24
 _QUOTED = 0.6
 """The share of a quote's character pairs that its line must hold. Not all of them, because the
 model corrects a misheard word as it copies."""
-_REACH = 6
+_REACH = 5
 """How many lines from its quote an item may point at."""
 
 
@@ -94,17 +93,17 @@ terms：專有名詞，例如人名、公司、產品、技術名詞，照抄逐
 _MATTERS_TASK = """任務：找出這一段的決議和待辦。
 
 decisions：大家對「怎麼做」的結論，例如選哪一個、日期、金額、做或不做、保留或取消。
-一項只寫一件事。照這個順序寫：
+一項只寫一件事。先說好、後來又改掉的事，只寫最後的版本，quote 也抄最後的那一句。照這個順序寫：
 quote 照抄拍板的那一句話，evidence 寫那句話和相關發言的行號，outcome 寫最後的結果，再選 status：
-- 「拍板」：有人做了結論，後面也沒有改掉。
+- 「拍板」：有人做了結論。
 - 「還沒決定」：只是提議，或說之後再決定。
 - 「被否決」：提出後被拒絕。
-- 「後來改掉」：先說好，後面又改了。改成的新結論要另外寫一項「拍板」。
 - 「只是派工作」：內容是某人要去做某件事。這種要寫在 action_items。
 - 「只是報告」：說明現況、數字或目標，沒有做選擇。
 text 用一句話寫最後的結論，讓沒參加的人看得懂，包含對象、數字和日期，數字照抄。
 
 action_items：會後要有人去做的事。一個人做一件事就是一項，一段裡常常有好幾項，不要漏掉。
+順口說的「我去問」「我明天去催」也算。
 照這個順序寫：
 quote 照抄答應或指派的那一句話，evidence 寫那句話和相關發言的行號，
 outcome 寫被點名的人怎麼回答、最後是誰要做，再選 status：
@@ -156,7 +155,7 @@ def _notes_schema(count: int) -> dict[str, Any]:
 
 def _matters_schema(count: int) -> dict[str, Any]:
     evidence = _evidence(count)
-    decided = {"enum": [_AGREED, "還沒決定", "被否決", "後來改掉", "只是派工作", "只是報告"]}
+    decided = {"enum": [_AGREED, "還沒決定", "被否決", "只是派工作", "只是報告"]}
     taken = {"enum": [*_TAKEN, "推掉", "開玩笑", "沒人接"]}
     return _object(
         decisions=_rows(
@@ -188,6 +187,26 @@ def _messages(block: Block, names: Names, task: str) -> tuple[Message, ...]:
         Message(role="system", content=_SYSTEM),
         Message(role="user", content="\n".join(parts)),
     )
+
+
+def owner_of(
+    value: str | None,
+    lines: Sequence[Utterance],
+    names: Names,
+    heard: Sequence[Utterance] | None = None,
+) -> tuple[SpeakerId | None, str | None]:
+    """The speaker `value` names, or `value` itself for somebody the people in `heard` (`lines`,
+    when it is left out) spoke of. A name nobody said is no owner."""
+    spoken = "\n".join(line.text for line in (lines if heard is None else heard))
+    name = tidy(value or "", spoken)
+    if name in ("", NOBODY, "null"):
+        return None, None
+    if name == "我":
+        speakers = {line.speaker_id for line in lines if "我" in line.text}
+        return (speakers.pop() if len(speakers) == 1 else None), None
+    if (speaker := names.find(name)) is not None:
+        return speaker, None
+    return None, name if name in spoken else None
 
 
 class _Reader:
@@ -244,19 +263,26 @@ class _Reader:
         `quote`, the lines are those around the one that holds the quote, and an item whose quote
         nobody said is dropped. The previous block has already reported what only its lines
         support."""
-        numbers: set[int] = {
-            n for n in row["evidence"] if type(n) is int and 1 <= n <= len(self._shown)
-        }
+        shown = self._shown
         text = self._text(row["text"])
+        numbers: set[int] = {n for n in row["evidence"] if type(n) is int and 1 <= n <= len(shown)}
         if "quote" in row:
             at = self._place(row["quote"])
             numbers = {at, *(n for n in numbers if abs(n - at) <= _REACH)} if at else set[int]()
-        lines = [self._shown[n - 1] for n in sorted(numbers)]
-        said = "\n".join(self._names.said(line) for line in lines)
-        if not (text and pairs(text) & pairs(said) and any(line.id in self._new for line in lines)):
+        if numbers and not any(self._speaks_of(text, n) for n in numbers):
+            # 「這個先放著」 says the outcome, and a line just before it says of what.
+            first = min(numbers)
+            before = range(first - 1, max(0, first - 1 - _REACH), -1)
+            subject = next((n for n in before if self._speaks_of(text, n)), None)
+            numbers = {subject, *numbers} if subject else set[int]()
+        lines = [shown[n - 1] for n in sorted(numbers)]
+        if not (text and any(line.id in self._new for line in lines)):
             log.info("left out an item without support")
             return []
         return lines
+
+    def _speaks_of(self, text: str, number: int) -> bool:
+        return bool(pairs(text) & pairs(self._names.said(self._shown[number - 1])))
 
     def _place(self, quote: str) -> int | None:
         """The number of the line that says `quote`."""
@@ -270,7 +296,7 @@ class _Reader:
         for row in rows:
             if row["status"] not in _TAKEN or not (lines := self._support(row)):
                 continue
-            owner, owner_text = self._owner(row["owner"], lines)
+            owner, owner_text = owner_of(row["owner"], lines, self._names, self._shown)
             found.append(
                 FoundTask(
                     self._text(row["text"]),
@@ -281,19 +307,6 @@ class _Reader:
                 )
             )
         return found
-
-    def _owner(
-        self, value: str | None, lines: Sequence[Utterance]
-    ) -> tuple[SpeakerId | None, str | None]:
-        name = self._text(value or "")
-        if name in ("", NOBODY, "null"):
-            return None, None
-        if name == "我":
-            speakers = {line.speaker_id for line in lines if "我" in line.text}
-            return (speakers.pop() if len(speakers) == 1 else None), None
-        if (speaker := self._names.find(name)) is not None:
-            return speaker, None
-        return None, name if name in self._spoken else None
 
     def _due(self, value: str | None, lines: Sequence[Utterance]) -> str | None:
         due = self._text(value or "")
@@ -327,13 +340,12 @@ def read_notes(chat: Chat, block: Block, names: Names) -> Notes:
     )
 
 
-def read_matters(chat: Chat, block: Block, names: Names, think: bool) -> Matters:
+def read_matters(chat: Chat, block: Block, names: Names) -> Matters:
     """Raises `ReplyError` when no reply was usable."""
     return ask(
         chat,
         _messages(block, names, _MATTERS_TASK),
         _Reader(block, names).matters,
         schema=_matters_schema(len(block.shown)),
-        max_tokens=MATTERS_TOKENS + (THINK_TOKENS if think else 0),
-        think=think,
+        max_tokens=MATTERS_TOKENS,
     )

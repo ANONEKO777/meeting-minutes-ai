@@ -44,6 +44,7 @@ from backend.minutes.merge import (
     still_standing,
 )
 from backend.minutes.timeline import Timeline
+from backend.minutes.verify import second_look
 from backend.minutes.wording import likeness
 
 log = logging.getLogger(__name__)
@@ -59,7 +60,6 @@ class Limits:
 
     block_tokens: int = 2000
     overlap_tokens: int = 250
-    think: bool = False
 
 
 class LlamaMinutesWriter:
@@ -106,7 +106,7 @@ def write_minutes(
             raise Cancelled
 
     try:
-        reading = _read_all(chat, blocks, Names(transcript.speakers), limits.think, step)
+        reading = _read_all(chat, blocks, Names(transcript.speakers), step)
         return _Assembly(transcript, chat, keep, step).minutes(reading)
     except LlmError as exc:
         log.error("the language model stopped answering: %s", exc)
@@ -123,12 +123,12 @@ class _Reading:
 
 
 def _read_all(
-    chat: Chat, blocks: Sequence[Block], names: Names, think: bool, step: Callable[[], None]
+    chat: Chat, blocks: Sequence[Block], names: Names, step: Callable[[], None]
 ) -> _Reading:
     reading = _Reading()
     for block in blocks:
         try:
-            reading.matters.append(read_matters(chat, block, names, think))
+            reading.matters.append(read_matters(chat, block, names))
         except ReplyError as exc:
             log.warning("no decisions from the block at %d ms: %s", block.start_ms, exc)
             reading.failed.append(block)
@@ -161,14 +161,15 @@ class _Assembly:
     def minutes(self, reading: _Reading) -> Minutes:
         timeline, judge, keep = self._timeline, self._judge, self._keep
         withdrawn = [item for each in reading.matters for item in each.withdrawn]
+        found_tasks = [item for each in reading.matters for item in each.tasks]
+        found_decisions = [item for each in reading.matters for item in each.decisions]
         decided = settle_decisions(
-            [item for each in reading.matters for item in each.decisions], judge, timeline
+            [item for item in found_decisions if not _is_a_task(item, found_tasks)], judge, timeline
         )
         standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
         decided = [each for each in decided if each.found in standing]
-        tasks = settle_tasks(
-            [item for each in reading.matters for item in each.tasks], judge, timeline
-        )
+        meant = [second_look(self._chat, timeline, item) for item in found_tasks]
+        tasks = settle_tasks([item for item in meant if item], judge, timeline)
         tasks = still_standing(
             tasks, [*withdrawn, *(each.found for each in decided)], judge, timeline
         )
@@ -347,6 +348,14 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
         ActionStatus.OPEN,
         task.evidence,
         Origin.MODEL,
+    )
+
+
+def _is_a_task(decision: Found, tasks: Sequence[FoundTask]) -> bool:
+    """The model sometimes lists who does what among the decisions as well."""
+    lines = set(decision.evidence)
+    return any(
+        lines & set(task.evidence) and likeness(decision.text, task.text) >= 0.5 for task in tasks
     )
 
 
