@@ -26,13 +26,14 @@ from backend.llm.server import LlamaServer, LlamaSetup
 from backend.minutes.blocks import Block, Names, cut
 from backend.minutes.compose import group, summarize
 from backend.minutes.extract import (
+    Decided,
     Found,
     FoundTask,
-    Matters,
     Notes,
     Topic,
-    read_matters,
+    read_decisions,
     read_notes,
+    read_tasks,
 )
 from backend.minutes.merge import (
     Decision,
@@ -44,7 +45,6 @@ from backend.minutes.merge import (
     still_standing,
 )
 from backend.minutes.timeline import Timeline
-from backend.minutes.verify import second_look
 from backend.minutes.wording import likeness
 
 log = logging.getLogger(__name__)
@@ -118,28 +118,35 @@ class _Reading:
     """What all blocks gave. `failed` holds the blocks that miss a part."""
 
     notes: list[Notes] = field(default_factory=list[Notes])
-    matters: list[Matters] = field(default_factory=list[Matters])
+    decided: list[Decided] = field(default_factory=list[Decided])
+    tasks: list[FoundTask] = field(default_factory=list[FoundTask])
     failed: list[Block] = field(default_factory=list[Block])
+
+    def add(self, part: Callable[[], None], block: Block) -> bool:
+        try:
+            part()
+        except ReplyError as exc:
+            log.warning("a part of the block at %d ms is missing: %s", block.start_ms, exc)
+            if block not in self.failed:
+                self.failed.append(block)
+            return False
+        return True
 
 
 def _read_all(
     chat: Chat, blocks: Sequence[Block], names: Names, step: Callable[[], None]
 ) -> _Reading:
     reading = _Reading()
+    useful = False
     for block in blocks:
-        try:
-            reading.matters.append(read_matters(chat, block, names))
-        except ReplyError as exc:
-            log.warning("no decisions from the block at %d ms: %s", block.start_ms, exc)
-            reading.failed.append(block)
-        try:
-            reading.notes.append(read_notes(chat, block, names))
-        except ReplyError as exc:
-            log.warning("no topics from the block at %d ms: %s", block.start_ms, exc)
-            if block not in reading.failed:
-                reading.failed.append(block)
+        parts: tuple[Callable[[], None], ...] = (
+            lambda b=block: reading.decided.append(read_decisions(chat, b, names)),
+            lambda b=block: reading.tasks.extend(read_tasks(chat, b, names)),
+            lambda b=block: reading.notes.append(read_notes(chat, b, names)),
+        )
+        useful |= any([reading.add(part, block) for part in parts])
         step()
-    if not reading.notes and not reading.matters:
+    if not useful:
         raise AppError("minutes_failed", "模型的回覆都無法使用，這次沒有整理出會議紀錄。")
     return reading
 
@@ -250,16 +257,15 @@ class _Assembly:
 
     def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
         timeline, judge = self._timeline, self._judge
-        withdrawn = [item for each in reading.matters for item in each.withdrawn]
-        tasks = [item for each in reading.matters for item in each.tasks]
-        decisions = [item for each in reading.matters for item in each.decisions]
+        withdrawn = [item for each in reading.decided for item in each.withdrawn]
+        tasks = reading.tasks
+        decisions = [item for each in reading.decided for item in each.decisions]
         decided = settle_decisions(
             [item for item in decisions if not _is_a_task(item, tasks)], judge, timeline
         )
         standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
         decided = [each for each in decided if each.found in standing]
-        meant = [second_look(self._chat, timeline, item) for item in tasks]
-        settled = settle_tasks([item for item in meant if item], judge, timeline)
+        settled = settle_tasks(tasks, judge, timeline)
         takebacks = [*withdrawn, *(each.found for each in decided)]
         return decided, still_standing(settled, takebacks, judge, timeline)
 

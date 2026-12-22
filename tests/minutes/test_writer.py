@@ -112,14 +112,6 @@ def test_only_accepted_tasks_are_kept(status: str) -> None:
     assert write(PLAN, model).action_items == ()
 
 
-def test_what_a_second_look_calls_a_joke_is_dropped() -> None:
-    model = FakeModel(
-        [matters(tasks=[task("寫 API 文件", 2, owner="志豪"), task("改公告", 4, owner="Kevin")])],
-        verdict=lambda item: {"verdict": "認真" if "公告" in item else "說笑"},
-    )
-    assert [item.text for item in write(PLAN, model).action_items] == ["改公告"]
-
-
 def test_a_task_listed_among_the_decisions_is_only_a_task() -> None:
     model = FakeModel(
         [matters([decision("志豪寫 API 文件", 2)], [task("寫 API 文件", 2, owner="志豪")])]
@@ -134,22 +126,6 @@ def test_an_answer_that_says_this_also_points_at_what_it_is_about() -> None:
     model = FakeModel(notes=[notes(("工單", [("舊的工單", [1])]), questions=[("工單搬移", [2])])])
     (question,) = write(transcript, model).open_questions
     assert question.evidence == ("u1", "u2")
-
-
-@pytest.mark.parametrize(
-    ("who", "owner", "owner_text"),
-    [("Kevin", None, "Kevin"), ("林雅婷", "s3", None), ("王大明", "s1", None), (None, "s1", None)],
-    ids=["somebody else", "a speaker", "nobody said it", "no answer"],
-)
-def test_a_second_look_corrects_the_owner(
-    who: str | None, owner: str | None, owner_text: str | None
-) -> None:
-    model = FakeModel(
-        [matters(tasks=[task("改公告", 4, owner="美玲")])],
-        verdict=lambda item: {"verdict": "認真", "who": who},
-    )
-    (item,) = write(PLAN, model).action_items
-    assert (item.owner, item.owner_text) == (owner, owner_text)
 
 
 @pytest.mark.parametrize(
@@ -182,6 +158,12 @@ def test_a_due_from_a_line_outside_the_evidence_is_left_empty() -> None:
     model = FakeModel([matters(tasks=[task("寫 API 文件", 2, due="下週三")])])
     (item,) = write(PLAN, model).action_items
     assert item.due is None
+
+
+def test_a_reply_that_repeats_itself_gives_each_task_once() -> None:
+    looped = [task("寫 API 文件", 2, owner="志豪"), task("改公告", 4, owner="Kevin")] * 5
+    model = FakeModel([matters(tasks=looped)])
+    assert [item.text for item in write(PLAN, model).action_items] == ["寫 API 文件", "改公告"]
 
 
 def test_a_bad_reply_is_asked_again() -> None:

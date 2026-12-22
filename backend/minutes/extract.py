@@ -18,7 +18,8 @@ log = logging.getLogger(__name__)
 R = TypeVar("R")
 
 NOTES_TOKENS = 1800
-MATTERS_TOKENS = 2600
+DECISIONS_TOKENS = 1800
+TASKS_TOKENS = 2200
 _AGREED = "拍板"
 _TAKEN = ("本人答應", "主持人指派")
 _TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
@@ -28,6 +29,7 @@ _QUOTED = 0.6
 model corrects a misheard word as it copies."""
 _REACH = 5
 """How many lines from its quote an item may point at."""
+_SUBJECT_REACH = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,13 +64,11 @@ class Notes:
 
 
 @dataclass(frozen=True, slots=True)
-class Matters:
-    """What a block settles."""
+class Decided:
+    """What a block settles, and what it takes back of something settled before."""
 
     decisions: tuple[Found, ...]
-    tasks: tuple[FoundTask, ...]
     withdrawn: tuple[Found, ...]
-    """What this block takes back of something settled before."""
 
 
 _SYSTEM = """你是細心的會議紀錄員，使用台灣的繁體中文和台灣用語。
@@ -90,7 +90,7 @@ quote 照抄說之後再決定的那一句話。
 
 terms：專有名詞，例如人名、公司、產品、技術名詞，照抄逐字稿的寫法。一般的詞不要寫。"""
 
-_MATTERS_TASK = """任務：找出這一段的決議和待辦。
+_DECISIONS_TASK = """任務：找出這一段的決議，依時間順序列出。
 
 decisions：大家對「怎麼做」的結論，例如選哪一個、日期、金額、做或不做、保留或取消。
 一項只寫一件事。先說好、後來又改掉的事，只寫最後的版本，quote 也抄最後的那一句。照這個順序寫：
@@ -98,28 +98,28 @@ quote 照抄拍板的那一句話，evidence 寫那句話和相關發言的行�
 - 「拍板」：有人做了結論。
 - 「還沒決定」：只是提議，或說之後再決定。
 - 「被否決」：提出後被拒絕。
-- 「只是派工作」：內容是某人要去做某件事。這種要寫在 action_items。
+- 「只是派工作」：內容是某人要去做某件事。
 - 「只是報告」：說明現況、數字或目標，沒有做選擇。
 text 用一句話寫最後的結論，讓沒參加的人看得懂，包含對象、數字和日期，數字照抄。
 
-action_items：會後要有人去做的事。一個人做一件事就是一項，一段裡常常有好幾項，不要漏掉。
-順口說的「我去問」「我明天去催」也算。
-照這個順序寫：
+withdrawn：這一段明白取消了「更早之前」決定或指派的事。
+quote 照抄取消的那句話，text 寫被取消的是什麼。沒有就留空。"""
+
+_TASKS_TASK = """任務：找出這一段的待辦，也就是會後要有人去做的事，依時間順序列出。
+
+action_items：從第一行看到最後一行，每當有人答應或被指派去做一件事，就寫一項。
+一個人做一件事是一項，同一件事不要重複寫。照這個順序寫：
 quote 照抄答應或指派的那一句話，evidence 寫那句話和相關發言的行號，
 outcome 寫被點名的人怎麼回答、最後是誰要做，再選 status：
 - 「本人答應」：負責的人自己說要做，或被點名後說好。
 - 「主持人指派」：指派給某人，那個人沒有拒絕，或不在場。
 - 「推掉」：被問的人說沒辦法、沒空。如果改由別人做，別人要另外寫一項。
-- 「開玩笑」：說笑、誇張、不可能真的去做的事。
+- 「開玩笑」：說笑、誇張、不可能真的去做的事，例如「那我乾脆睡公司好了」「好啊，棉被你自己帶」。
 - 「沒人接」：沒有人答應。
 owner 寫真正要去做這件事的人的名字，不能寫「我」或「你」。
 請不在場的人做，owner 就是那個不在場的人，不是去轉告的人。沒有人就寫 null。
 due 照抄逐字稿裡說的期限，例如「下週三」，一個字都不能改，也不能換算成日期。沒有說就寫 null。
-text 用一句話寫要做什麼，不用寫人名和期限。
-
-withdrawn：這一段明白取消了「更早之前」決定或指派的事。
-quote 照抄取消的那句話，text 寫被取消的是什麼。
-沒有就留空。"""
+text 用一句話寫要做什麼，不用寫人名和期限。"""
 
 
 def _object(**fields: Any) -> dict[str, Any]:
@@ -153,30 +153,34 @@ def _notes_schema(count: int) -> dict[str, Any]:
     )
 
 
-def _matters_schema(count: int) -> dict[str, Any]:
+def _decisions_schema(count: int) -> dict[str, Any]:
     evidence = _evidence(count)
-    decided = {"enum": [_AGREED, "還沒決定", "被否決", "只是派工作", "只是報告"]}
-    taken = {"enum": [*_TAKEN, "推掉", "開玩笑", "沒人接"]}
+    status = {"enum": [_AGREED, "還沒決定", "被否決", "只是派工作", "只是報告"]}
     return _object(
         decisions=_rows(
-            15, quote=_TEXT, evidence=evidence, outcome=_TEXT, status=decided, text=_TEXT
-        ),
-        action_items=_rows(
-            15,
-            quote=_TEXT,
-            evidence=evidence,
-            outcome=_TEXT,
-            status=taken,
-            owner=_MAYBE,
-            due=_MAYBE,
-            text=_TEXT,
+            15, quote=_TEXT, evidence=evidence, outcome=_TEXT, status=status, text=_TEXT
         ),
         withdrawn=_rows(5, quote=_TEXT, evidence=evidence, text=_TEXT),
     )
 
 
+def _tasks_schema(count: int) -> dict[str, Any]:
+    return _object(
+        action_items=_rows(
+            15,
+            quote=_TEXT,
+            evidence=_evidence(count),
+            outcome=_TEXT,
+            status={"enum": [*_TAKEN, "推掉", "開玩笑", "沒人接"]},
+            owner=_MAYBE,
+            due=_MAYBE,
+            text=_TEXT,
+        )
+    )
+
+
 def _messages(block: Block, names: Names, task: str) -> tuple[Message, ...]:
-    """The task comes last, so the server reads the lines once for both tasks."""
+    """The task comes last, so the server reads the lines once for all of them."""
     rows = [f"[{at}] {names.said(line)}" for at, line in enumerate(block.shown, 1)]
     split = len(block.before)
     parts: list[str] = []
@@ -187,26 +191,6 @@ def _messages(block: Block, names: Names, task: str) -> tuple[Message, ...]:
         Message(role="system", content=_SYSTEM),
         Message(role="user", content="\n".join(parts)),
     )
-
-
-def owner_of(
-    value: str | None,
-    lines: Sequence[Utterance],
-    names: Names,
-    heard: Sequence[Utterance] | None = None,
-) -> tuple[SpeakerId | None, str | None]:
-    """The speaker `value` names, or `value` itself for somebody the people in `heard` (`lines`,
-    when it is left out) spoke of. A name nobody said is no owner."""
-    spoken = "\n".join(line.text for line in (lines if heard is None else heard))
-    name = tidy(value or "", spoken)
-    if name in ("", NOBODY, "null"):
-        return None, None
-    if name == "我":
-        speakers = {line.speaker_id for line in lines if "我" in line.text}
-        return (speakers.pop() if len(speakers) == 1 else None), None
-    if (speaker := names.find(name)) is not None:
-        return speaker, None
-    return None, name if name in spoken else None
 
 
 class _Reader:
@@ -236,15 +220,18 @@ class _Reader:
             raise ReplyError("topics 至少要有一個主題，重點的 evidence 要寫對行號")
         return notes
 
-    def matters(self, reply: str) -> Matters:
-        def read(doc: dict[str, Any]) -> Matters:
-            return Matters(
+    def decided(self, reply: str) -> Decided:
+        def read(doc: dict[str, Any]) -> Decided:
+            return Decided(
                 tuple(self._items(r for r in doc["decisions"] if r["status"] == _AGREED)),
-                tuple(self._tasks(doc["action_items"])),
                 tuple(self._items(doc["withdrawn"])),
             )
 
         return _parsed(reply, read)
+
+    def tasks(self, reply: str) -> tuple[FoundTask, ...]:
+        """A small model can fall into a loop and list the same tasks again and again."""
+        return tuple(dict.fromkeys(_parsed(reply, lambda doc: self._tasks(doc["action_items"]))))
 
     def _text(self, value: str) -> str:
         return tidy(value, self._spoken)
@@ -272,7 +259,7 @@ class _Reader:
         if numbers and not any(self._speaks_of(text, n) for n in numbers):
             # 「這個先放著」 says the outcome, and a line just before it says of what.
             first = min(numbers)
-            before = range(first - 1, max(0, first - 1 - _REACH), -1)
+            before = range(first - 1, max(0, first - 1 - _SUBJECT_REACH), -1)
             subject = next((n for n in before if self._speaks_of(text, n)), None)
             numbers = {subject, *numbers} if subject else set[int]()
         lines = [shown[n - 1] for n in sorted(numbers)]
@@ -296,7 +283,7 @@ class _Reader:
         for row in rows:
             if row["status"] not in _TAKEN or not (lines := self._support(row)):
                 continue
-            owner, owner_text = owner_of(row["owner"], lines, self._names, self._shown)
+            owner, owner_text = self._owner(row["owner"], lines)
             found.append(
                 FoundTask(
                     self._text(row["text"]),
@@ -307,6 +294,21 @@ class _Reader:
                 )
             )
         return found
+
+    def _owner(
+        self, value: str | None, lines: Sequence[Utterance]
+    ) -> tuple[SpeakerId | None, str | None]:
+        """The speaker `value` names, or `value` itself for somebody they spoke of. A name nobody
+        said is no owner."""
+        name = self._text(value or "")
+        if name in ("", NOBODY, "null"):
+            return None, None
+        if name == "我":
+            speakers = {line.speaker_id for line in lines if "我" in line.text}
+            return (speakers.pop() if len(speakers) == 1 else None), None
+        if (speaker := self._names.find(name)) is not None:
+            return speaker, None
+        return None, name if name in self._spoken else None
 
     def _due(self, value: str | None, lines: Sequence[Utterance]) -> str | None:
         due = self._text(value or "")
@@ -340,12 +342,23 @@ def read_notes(chat: Chat, block: Block, names: Names) -> Notes:
     )
 
 
-def read_matters(chat: Chat, block: Block, names: Names) -> Matters:
+def read_decisions(chat: Chat, block: Block, names: Names) -> Decided:
     """Raises `ReplyError` when no reply was usable."""
     return ask(
         chat,
-        _messages(block, names, _MATTERS_TASK),
-        _Reader(block, names).matters,
-        schema=_matters_schema(len(block.shown)),
-        max_tokens=MATTERS_TOKENS,
+        _messages(block, names, _DECISIONS_TASK),
+        _Reader(block, names).decided,
+        schema=_decisions_schema(len(block.shown)),
+        max_tokens=DECISIONS_TOKENS,
+    )
+
+
+def read_tasks(chat: Chat, block: Block, names: Names) -> tuple[FoundTask, ...]:
+    """Raises `ReplyError` when no reply was usable."""
+    return ask(
+        chat,
+        _messages(block, names, _TASKS_TASK),
+        _Reader(block, names).tasks,
+        schema=_tasks_schema(len(block.shown)),
+        max_tokens=TASKS_TOKENS,
     )

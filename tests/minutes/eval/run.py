@@ -27,6 +27,7 @@ from backend.core.model import Minutes
 from backend.llm.client import Chat, Message
 from backend.llm.server import LlamaServer, LlamaSetup
 from backend.minutes.writer import Limits, write_minutes
+from scripts.model_slot import available_gb
 from tests.minutes.eval.meetings import FOLDER, load, with_noise
 from tests.minutes.eval.score import Score, score
 
@@ -54,13 +55,15 @@ class Recorder:
         return reply
 
 
-class GpuMemory(threading.Thread):
-    """The most memory in use on the first NVIDIA card, above what other programs had."""
+class MemoryWatch(threading.Thread):
+    """The most memory in use on the first NVIDIA card, and the least free memory of the computer.
+    Both count other programs too."""
 
     def __init__(self) -> None:
         super().__init__(daemon=True)
         self._over = threading.Event()
         self.before = self.peak = self._used()
+        self.free_before = self.least_free = available_gb()
 
     def _used(self) -> int:
         query = ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"]
@@ -72,6 +75,7 @@ class GpuMemory(threading.Thread):
     def run(self) -> None:
         while not self._over.wait(0.5):
             self.peak = max(self.peak, self._used())
+            self.least_free = min(self.least_free, available_gb())
 
     def stop(self) -> int:
         self._over.set()
@@ -157,12 +161,13 @@ def main() -> int:
         options.context,
         extra_args=tuple(options.extra.split()),
     )
-    gpu = GpuMemory()
+    gpu = MemoryWatch()
     gpu.start()
     rows: list[str] = []
     began = time.monotonic()
     with LlamaServer(setup, cancel) as server:
         print(f"loaded in {time.monotonic() - began:.1f} s")
+        print(f"free after loading {available_gb():.1f} GB")
         for meeting in meetings:
             client = server.client()
             began = time.monotonic()
@@ -198,6 +203,7 @@ def main() -> int:
     print("\n".join(rows))
     print(f"GPU +{gpu.stop()} MiB (was {gpu.before}); host peak working set {memory[0]} MiB, "
           f"private {memory[1]} MiB")  # fmt: skip
+    print(f"computer: free {gpu.free_before:.1f} GB before, {gpu.least_free:.1f} GB at the least")
     return 0
 
 

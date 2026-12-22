@@ -91,12 +91,9 @@ def notes(
     }
 
 
-def _believe(item: str) -> dict[str, Any]:
-    return {"verdict": "認真"}
-
-
 class FakeModel:
-    """`matters` and `notes` answer the block requests in turn; the last answer repeats. Without
+    """`matters` answers both the decisions and the tasks request of a block, and `notes` the third,
+    block by block; the last answer repeats. Without
     `notes` each block gets one topic that points at its last line."""
 
     def __init__(
@@ -105,11 +102,10 @@ class FakeModel:
         notes: Sequence[Answer] = (),
         relation: Callable[[str, str], str] = lambda earlier, later: "不同的事",
         summary: Sequence[str] = ("摘要。",),
-        verdict: Callable[[str], dict[str, Any]] = _believe,
     ) -> None:
-        self._matters, self._notes = list(matters), list(notes)
+        self._decisions, self._tasks = list(matters), list(matters)
+        self._notes = list(notes)
         self._relation, self._summaries = relation, list(summary)
-        self._verdict = verdict
         self.requests: list[str] = []
         self.summary_records: list[str] = []
 
@@ -125,14 +121,14 @@ class FakeModel:
         self.requests.append(asked)
         parts = schema["properties"]
         if "decisions" in parts:
-            answer: Answer = _next(self._matters) if self._matters else matters()
+            answer: Answer = _next(self._decisions) if self._decisions else matters()
+            answer = _with_quotes(answer, asked)
+        elif "action_items" in parts:
+            answer = _next(self._tasks) if self._tasks else matters()
             answer = _with_quotes(answer, asked)
         elif "topics" in parts:
             answer = _next(self._notes) if self._notes else _one_topic(asked)
             answer = _with_quotes(answer, asked)
-        elif "verdict" in parts:
-            answer = self._verdict(asked.rsplit("\n", 1)[1])
-            answer = {"why": "", "who": None, **answer}
         elif "relation" in parts:
             earlier, later = re.findall(r"^[前後]者：(.*)$", asked, re.MULTILINE)
             answer = {"why": "", "relation": self._relation(earlier, later)}
