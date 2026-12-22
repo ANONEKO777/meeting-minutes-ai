@@ -1,0 +1,138 @@
+# Builds the FFmpeg and whisper.cpp that go inside the app from the sources pinned in
+# installer/tools.json, then runs them on a clean runner of each system. It uses no secret and
+# publishes nothing. The runners have no graphics card: Vulkan runs on Mesa's software driver, and
+# Metal on the graphics of a virtual Mac.
+name: tools
+
+on:
+  push:
+    branches: [main, build]
+    paths: &paths
+      - .github/workflows/tools.yml
+      - installer/tools.json
+      - scripts/release/build_tools.py
+      - scripts/release/prove_tools.py
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows
+            os: ubuntu-22.04
+          - target: linux
+            os: ubuntu-22.04
+          - target: macos
+            os: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.8.3"
+          enable-cache: false
+      - name: Compilers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends nasm cmake g++ \
+            ${{ matrix.target == 'windows' && 'gcc-mingw-w64-x86-64' || '' }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: installer/build/tools/${{ matrix.target }}
+          key: tools-${{ matrix.target }}-${{ hashFiles('installer/tools.json', 'scripts/release/build_tools.py') }}
+      - name: Build and check
+        run: uv run --no-project --python 3.11 python scripts/release/build_tools.py ${{ matrix.target }}
+      # An artifact forgets which files are programs, and a tar archive does not.
+      - run: tar -czf "$RUNNER_TEMP/tools.tar.gz" -C installer/build/tools/${{ matrix.target }} .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tools-${{ matrix.target }}
+          path: ${{ runner.temp }}/tools.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Programs that make sound files
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ffmpeg espeak-ng
+      - run: python3 scripts/release/prove_tools.py clips --out "$RUNNER_TEMP/clips"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clips
+          path: ${{ runner.temp }}/clips
+          if-no-files-found: error
+          retention-days: 3
+
+  prove:
+    name: prove (${{ matrix.target }})
+    needs: [build, clips]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows
+            os: windows-latest
+          - target: linux
+            os: ubuntu-22.04
+          - target: macos
+            os: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.8.3"
+          enable-cache: false
+      - name: A software Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tools-${{ matrix.target }}
+          path: work
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: clips
+          path: work/clips
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.target != 'windows'
+        with:
+          path: work/models
+          key: test-model-${{ hashFiles('installer/tools.json') }}
+      - name: Decode the clips and write down the sentence
+        run: |
+          mkdir -p work/tools
+          tar -xzf work/tools.tar.gz -C work/tools
+          uv run --no-project --python 3.11 python scripts/release/prove_tools.py run \
+            --tools work/tools --clips work/clips --models work/models
