@@ -1,9 +1,12 @@
-import { type Api, messageOf } from "../api/client";
+import { type Api, ApiError, messageOf } from "../api/client";
 import { type CaptureRequest, captureStatus, onCaptureFailed, onCaptureNotice, startCapture, stopCapture } from "../api/shell";
 import { type LiveCaption, type Meeting, type MeetingId, readCaption, readMeetingId } from "../api/types";
 import { putCaption } from "../logic/captions";
 import { type Chosen, NO_SOUND, type Sound, hear } from "../logic/sound";
 import { Store } from "./store";
+
+/** How long a start or stop may hold the shell, which then cannot say yet whether a recording is on. */
+const STARTING_MS = 3000;
 
 export type LiveState = "on" | "off" | "failed";
 
@@ -56,7 +59,11 @@ export class Recorder {
 
   /** Takes up a recording that was on before the page was loaded. */
   private async find(api: Api): Promise<void> {
-    const on = await captureStatus();
+    const on = await captureStatus().catch(async (e: unknown) => {
+      if (!(e instanceof ApiError) || e.code !== "capture.changing") throw e;
+      await new Promise((resolve) => window.setTimeout(resolve, STARTING_MS));
+      return captureStatus();
+    });
     if (!on || this.state.get().kind !== "idle") return;
     const { meeting } = await api.meeting(readMeetingId(on.folder.split(/[\\/]/).at(-1), "capture_status.folder"));
     await this.follow(meeting, Date.now() - on.elapsed_ms, on);
