@@ -28,7 +28,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from build_app import UPDATE_PORT
+from build_app import DEBUGGING_PORT, UPDATE_PORT
 from try_app import (
     CHINESE,
     MOUNTED,
@@ -44,7 +44,7 @@ from try_app import (
 )
 from version import ROOT, check
 
-DEBUGGING, DRIVER = 18098, 18097
+DRIVER_PORT = 18097
 Ask = Callable[[str], Any]
 """Runs a command of the shell from the page, and gives its answer."""
 
@@ -64,14 +64,14 @@ def windows_page() -> Ask:
 
     def ask(command: str) -> Any:
         call = f"window.__TAURI_INTERNALS__.invoke('{command}')"
-        return json.loads(run(["node", script, str(DEBUGGING), call]))
+        return json.loads(run(["node", script, str(DEBUGGING_PORT), call]))
 
     return ask
 
 
 def webdriver(method: str, path: str, body: Any = None) -> Any:
     request = urllib.request.Request(
-        f"http://127.0.0.1:{DRIVER}{path}",
+        f"http://127.0.0.1:{DRIVER_PORT}{path}",
         None if body is None else json.dumps(body).encode(),
         {"Content-Type": "application/json"},
         method=method,
@@ -151,13 +151,7 @@ def on_windows(older: Path, version: str, work: Path) -> None:
     meeting = Path(os.environ["LOCALAPPDATA"]) / PROGRAM / "kept.txt"
     meeting.parent.mkdir(parents=True, exist_ok=True)
     meeting.write_text("x")
-    subprocess.Popen(
-        [app.program],
-        env={
-            **os.environ,
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={DEBUGGING}",
-        },
-    )
+    subprocess.Popen([app.program])
     update(windows_page(), version, places, lambda: version_of(app.program) == version)
     if not meeting.is_file():
         raise Failed("the update deleted the data folder")
@@ -171,7 +165,7 @@ def on_linux(older: Path, new: Path, version: str, work: Path) -> None:
     program.chmod(0o755)
     os.environ["TAURI_WEBVIEW_AUTOMATION"] = "true"
     with screen():
-        driver = subprocess.Popen(["WebKitWebDriver", f"--port={DRIVER}"])
+        driver = subprocess.Popen(["WebKitWebDriver", f"--port={DRIVER_PORT}"])
         try:
             time.sleep(2)
             ask = linux_page(program)
@@ -211,6 +205,7 @@ def main() -> int:
                 on_linux(older, new, version, work)
         except (Failed, OSError, subprocess.SubprocessError) as error:
             print(f"FAIL {error}", file=sys.stderr)
+            print(f"running: {running_from(work, MOUNTED)}", file=sys.stderr)
             return 1
         finally:
             server.shutdown()

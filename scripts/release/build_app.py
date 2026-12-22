@@ -44,7 +44,7 @@ from build_tools import (
     programs_in,
     version_key,
 )
-from release_files import disk_image, updates
+from release_files import CONFIG, disk_image, updates
 from version import ROOT, VersionError, check
 
 BUNDLE = ROOT / "app" / "src-tauri" / "target" / "release" / "bundle"
@@ -173,7 +173,7 @@ def gather(system: str, version: str) -> None:
 
 OLDER = {"windows": "windows-x86_64", "linux": "linux-x86_64"}
 """The update that try_update.py can drive on each system. A Mac's web view takes no orders."""
-UPDATE_PORT = 18099
+UPDATE_PORT, DEBUGGING_PORT = 18099, 18098
 
 
 def make_older(system: str, version: str, out: Path) -> None:
@@ -189,7 +189,15 @@ def make_older(system: str, version: str, out: Path) -> None:
             # The offer comes from this computer.
             "dangerousInsecureTransportProtocol": True,
         }
-        overlay.write_text(json.dumps({"version": "0.0.1", "plugins": {"updater": updater}}))
+        # On a runner WebView2 passes over the variable that opens this port in other tests.
+        windows = json.loads(CONFIG.read_text(encoding="utf-8"))["app"]["windows"]
+        windows[0]["additionalBrowserArgs"] = f"--remote-debugging-port={DEBUGGING_PORT}"
+        older = {
+            "version": "0.0.1",
+            "app": {"windows": windows},
+            "plugins": {"updater": updater},
+        }
+        overlay.write_text(json.dumps(older), encoding="utf-8")
         bundle(system, "--config", overlay)
         run(*cli, "sign", "--private-key-path", key, "--password", "throwaway",
             "--app-version", version, new)  # fmt: skip
@@ -206,8 +214,8 @@ def make_older(system: str, version: str, out: Path) -> None:
     }
     signature.unlink()
     (out / "latest.json").write_text(json.dumps(offer), encoding="utf-8")
-    older = only(BUNDLE / ("nsis" if system == "windows" else "appimage"), f"*{new.suffix}")
-    shutil.copy(older, out / f"older{new.suffix}")
+    made = only(BUNDLE / ("nsis" if system == "windows" else "appimage"), f"*{new.suffix}")
+    shutil.copy(made, out / f"older{new.suffix}")
 
 
 def main() -> int:
