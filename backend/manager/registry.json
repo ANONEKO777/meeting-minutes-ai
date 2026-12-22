@@ -29,8 +29,7 @@
         "ggml-large-v3-turbo.bin"
       ],
       "kind": "asr",
-      "engine": "whispercpp",
-      "memory_mib": 2300
+      "engine": "whispercpp"
     },
     {
       "id": "qwen3-asr-1.7b-q8_0",
@@ -60,8 +59,7 @@
         "qwen3-asr-1.7b-q8_0.gguf"
       ],
       "kind": "asr",
-      "engine": "crispasr",
-      "memory_mib": 7300
+      "engine": "crispasr"
     },
     {
       "id": "qwen3-forced-aligner-0.6b-q8_0",
@@ -91,8 +89,7 @@
         "qwen3-forced-aligner-0.6b-q8_0.gguf"
       ],
       "kind": "aligner",
-      "engine": "crispasr",
-      "memory_mib": null
+      "engine": "crispasr"
     },
     {
       "id": "silero-vad-onnx-v6.2.3",
@@ -122,8 +119,7 @@
         "silero_vad.onnx"
       ],
       "kind": "vad",
-      "engine": null,
-      "memory_mib": null
+      "engine": null
     },
     {
       "id": "qwen3-8b-q4_k_m",
@@ -153,8 +149,7 @@
         "Qwen3-8B-Q4_K_M.gguf"
       ],
       "kind": "llm",
-      "engine": "llama.cpp",
-      "memory_mib": null
+      "engine": "llama.cpp"
     }
   ],
   "runtimes": [

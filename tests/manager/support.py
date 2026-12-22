@@ -147,7 +147,6 @@ def model(asset_id: str, *files: File, kind: Kind = Kind.ASR, engine: str | None
         paths=tuple(file.name for file in files),
         kind=kind,
         engine=engine,
-        memory_mib=None,
     )
 
 

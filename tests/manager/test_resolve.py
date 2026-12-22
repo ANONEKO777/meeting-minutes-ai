@@ -143,7 +143,7 @@ def with_diarization() -> Registry:
             {"name": "Apache-2.0", "url": "https://example.com/b"},
         ],
     }
-    model = {**common, "kind": "diarization", "memory_mib": None}
+    model = {**common, "kind": "diarization"}
     names = ["segmentation.onnx", "embedding.onnx"]
     table["models"] += [
         {

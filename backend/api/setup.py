@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import logging
 import shutil
 import threading
-import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
@@ -14,70 +12,34 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from backend.core.errors import AppError
-from backend.manager.download import Cancelled, Phase, Progress, install
+from backend.manager.download import Cancelled, Progress, install
 from backend.manager.folders import Folders, fetched_bytes, find
 from backend.manager.hardware import Hardware, this_machine
 from backend.manager.profiles import Selection, select
 from backend.manager.registry import Asset, Registry, load
 
 _MIB = 1 << 20
-_REPORT_EVERY_S = 1.0
-"""A subscriber gets every event from the first one again, and a download can take an hour."""
-
-log = logging.getLogger(__name__)
 
 
-class JobEvents(Protocol):
-    def publish(self, event: str, data: Mapping[str, object]) -> None:
-        """`event` is `status`, `progress`, `done`, `failed` or `cancelled`."""
-        ...
+class DownloadJob(Protocol):
+    """The part of a background job that a download uses."""
+
+    @property
+    def cancel(self) -> threading.Event: ...
+
+    def progress(self, step: str, fraction: float, overall: float) -> None: ...
 
 
-class Jobs(Protocol):
-    def start(self, run: Callable[[JobEvents, threading.Event], None]) -> str:
-        """Always call `run` once, on a thread of its own, and give the id of the job at once.
-        `run` never raises. It publishes `done`, `failed` or `cancelled` last, and stops soon after
-        the event it is given is set."""
-        ...
+Work = Callable[[DownloadJob], Mapping[str, object]]
+"""Gives what the `done` event says, or raises `Cancelled` or `AppError`."""
+
+StartJob = Callable[[Work], str]
+"""Runs the work in the background, publishes its events and gives the id of the job at once. It
+needs no turn at the model, so a download can go on during a meeting."""
 
 
 class DownloadRequest(BaseModel):
     ids: list[str]
-
-
-_PHASE_TEXT = {
-    Phase.CHECKING: "正在檢查已下載的部分",
-    Phase.DOWNLOADING: "正在下載",
-    Phase.WAITING: "連線中斷，稍後自動重試",
-    Phase.UNPACKING: "正在解壓縮",
-}
-
-
-class _Reporter:
-    """Turns the progress of an install into job events, few enough to be replayed."""
-
-    def __init__(self, events: JobEvents) -> None:
-        self._events = events
-        self._stage: tuple[str, Phase] | None = None
-        self._last = 0.0
-
-    def __call__(self, progress: Progress) -> None:
-        stage = (progress.asset.id, progress.phase)
-        now = time.monotonic()
-        if stage == self._stage and now - self._last < _REPORT_EVERY_S:
-            return
-        if stage != self._stage:
-            text = f"{_PHASE_TEXT[progress.phase]}：{progress.asset.name}"
-            self._events.publish("status", {"step": progress.asset.id, "message": text})
-        self._stage, self._last = stage, now
-        self._events.publish(
-            "progress",
-            {
-                "step": progress.asset.id,
-                "fraction": progress.asset_fraction,
-                "overall": progress.overall,
-            },
-        )
 
 
 def _asset_json(asset: Asset, folders: Folders) -> dict[str, Any]:
@@ -126,48 +88,34 @@ def _setup_json(hardware: Hardware, selection: Selection, folders: Folders) -> d
     }
 
 
-class _Downloads:
-    """One download job at a time, because two would write to the same `.part` file."""
+def _download_work(folders: Folders, assets: list[Asset], turn: threading.Lock) -> Work:
+    """`turn` is shared by all downloads, because two would write to the same `.part` file."""
 
-    def __init__(self, folders: Folders, jobs: Jobs) -> None:
-        self._folders, self._jobs = folders, jobs
-        self._busy = threading.Lock()
+    def work(job: DownloadJob) -> Mapping[str, object]:
+        def report(progress: Progress) -> None:
+            job.progress(progress.asset.id, progress.asset_fraction, progress.overall)
 
-    def start(self, assets: list[Asset]) -> str:
-        if not self._busy.acquire(blocking=False):
-            raise AppError("download_running", "已經在下載了，請等它完成或先取消。", status=409)
-
-        def run(events: JobEvents, cancel: threading.Event) -> None:
-            last: tuple[str, dict[str, object]] = ("done", {})
-            try:
-                install(assets, self._folders, _Reporter(events), cancel)
-            except Cancelled:
-                last = ("cancelled", {})
-            except AppError as exc:
-                last = ("failed", {"code": exc.code, "message": exc.message})
-            except Exception:
-                log.exception("a download stopped")
-                last = ("failed", {"code": "internal", "message": "下載時發生未預期的錯誤。"})
-            finally:
-                self._busy.release()
-            events.publish(*last)
-
+        while not turn.acquire(timeout=0.1):
+            if job.cancel.is_set():
+                raise Cancelled
         try:
-            return self._jobs.start(run)
-        except BaseException:
-            self._busy.release()
-            raise
+            install(assets, folders, report, job.cancel)
+        finally:
+            turn.release()
+        return {}
+
+    return work
 
 
 def router(
     folders: Folders,
-    jobs: Jobs,
+    start: StartJob,
     *,
     registry: Registry | None = None,
     hardware: Callable[[], Hardware] = this_machine,
 ) -> APIRouter:
     table = registry or load()
-    downloads = _Downloads(folders, jobs)
+    turn = threading.Lock()
     routes = APIRouter(prefix="/api/setup", tags=["setup"])
 
     @routes.get("")
@@ -181,6 +129,7 @@ def router(
         unknown = [asset_id for asset_id in body.ids if asset_id not in known]
         if unknown or not body.ids:
             raise AppError("unknown_model", "找不到要下載的模型，請重新整理頁面。", status=404)
-        return {"job_id": downloads.start([known[asset_id] for asset_id in body.ids])}
+        wanted = [known[asset_id] for asset_id in body.ids]
+        return {"job_id": start(_download_work(folders, wanted, turn))}
 
     return routes

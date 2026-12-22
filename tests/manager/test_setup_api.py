@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any, cast
 
@@ -10,8 +10,9 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from backend.api.setup import JobEvents, router
+from backend.api.setup import Work, router
 from backend.core.errors import AppError
+from backend.manager.download import Cancelled
 from backend.manager.folders import Folders
 from backend.manager.hardware import Gpu, Hardware
 from backend.manager.platforms import Platform
@@ -24,29 +25,38 @@ LLM = "qwen3-8b-q4_k_m"
 
 
 class Job:
-    def __init__(self) -> None:
-        self.events: list[tuple[str, Mapping[str, object]]] = []
+    def __init__(self, work: Work) -> None:
         self.cancel = threading.Event()
-        self.thread = threading.Thread()
+        self.seen: list[tuple[str, float, float]] = []
+        self._end = ""
+        self._thread = threading.Thread(target=self._run, args=(work,))
+        self._thread.start()
 
-    def publish(self, event: str, data: Mapping[str, object]) -> None:
-        self.events.append((event, data))
+    def _run(self, work: Work) -> None:
+        try:
+            work(self)
+            self._end = "done"
+        except Cancelled:
+            self._end = "cancelled"
+        except AppError as exc:
+            self._end = exc.code
 
-    def names(self) -> list[str]:
-        self.thread.join(20)
-        assert not self.thread.is_alive()
-        return [name for name, _ in self.events]
+    def progress(self, step: str, fraction: float, overall: float) -> None:
+        self.seen.append((step, fraction, overall))
+
+    def end(self) -> str:
+        """`done`, `cancelled` or the code of the failure."""
+        self._thread.join(20)
+        return self._end
 
 
 class Jobs:
     def __init__(self) -> None:
         self.started: dict[str, Job] = {}
 
-    def start(self, run: Callable[[JobEvents, threading.Event], None]) -> str:
-        job, job_id = Job(), f"job-{len(self.started)}"
-        self.started[job_id] = job
-        job.thread = threading.Thread(target=run, args=(job, job.cancel))
-        job.thread.start()
+    def start(self, work: Work) -> str:
+        job_id = f"job-{len(self.started)}"
+        self.started[job_id] = Job(work)
         return job_id
 
 
@@ -84,7 +94,7 @@ def client(server: Server, jobs: Jobs, tmp_path: Path) -> TestClient:
 
     app.add_exception_handler(AppError, say)
     folders = Folders(tmp_path / "data")
-    app.include_router(router(folders, jobs, registry=shrunk(server), hardware=lambda: PC))
+    app.include_router(router(folders, jobs.start, registry=shrunk(server), hardware=lambda: PC))
     return TestClient(app)
 
 
@@ -132,14 +142,9 @@ def test_a_download_reports_its_progress_and_the_models_become_installed(
 ) -> None:
     job = jobs.started[ask(client, SILERO, LLM)]
 
-    names = job.names()
-
-    assert names[-1] == "done"
-    assert names.count("done") == 1
-    progress = [data for name, data in job.events if name == "progress"]
-    assert {data["step"] for data in progress} == {SILERO, LLM}
-    assert all(set(data) == {"step", "fraction", "overall"} for data in progress)
-    assert progress[-1]["overall"] == 1.0
+    assert job.end() == "done"
+    assert {step for step, _, _ in job.seen} == {SILERO, LLM}
+    assert job.seen[-1] == (LLM, 1.0, 1.0)
     installed = {key for key, row in models(client).items() if row["state"] == "installed"}
     assert installed == {SILERO, LLM}
 
@@ -148,28 +153,36 @@ def test_a_failure_ends_the_job_with_its_code_and_the_next_one_can_start(
     client: TestClient, jobs: Jobs, server: Server
 ) -> None:
     content = server.files.pop("silero_vad.onnx")
-    failed = jobs.started[ask(client, SILERO)]
-    assert failed.names()[-1] == "failed"
-    assert failed.events[-1][1]["code"] == "download_refused"
+    assert jobs.started[ask(client, SILERO)].end() == "download_refused"
 
     server.files["silero_vad.onnx"] = content
-    assert jobs.started[ask(client, SILERO)].names()[-1] == "done"
+    assert jobs.started[ask(client, SILERO)].end() == "done"
 
 
-def test_a_second_download_waits_its_turn_and_a_cancel_makes_room(
+def test_a_second_request_for_a_model_waits_and_fetches_nothing_twice(
+    client: TestClient, jobs: Jobs, server: Server
+) -> None:
+    server.pause_s = 0.01
+    first, second = (jobs.started[ask(client, LLM)] for _ in range(2))
+
+    assert (first.end(), second.end()) == ("done", "done")
+    assert len(server.ranges) == 1
+
+
+def test_a_cancel_ends_a_running_download_and_a_waiting_one(
     client: TestClient, jobs: Jobs, server: Server
 ) -> None:
     server.pause_s = 0.05
-    first = jobs.started[ask(client, LLM)]
+    first, second = (jobs.started[ask(client, LLM)] for _ in range(2))
 
-    status, second = call(client, "/api/setup/downloads", {"ids": [SILERO]})
-    assert (status, second["error"]["code"]) == (409, "download_running")
-
+    second.cancel.set()
+    assert second.end() == "cancelled"
     first.cancel.set()
-    assert first.names()[-1] == "cancelled"
+    assert first.end() == "cancelled"
     assert models(client)[LLM]["state"] == "missing"
+
     server.pause_s = 0
-    assert jobs.started[ask(client, LLM)].names()[-1] == "done"
+    assert jobs.started[ask(client, LLM)].end() == "done"
 
 
 @pytest.mark.parametrize("ids", [[], ["no-such-model"], ["llama.cpp-b12068-macos-metal"]])

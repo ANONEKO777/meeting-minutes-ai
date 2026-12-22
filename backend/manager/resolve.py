@@ -49,10 +49,8 @@ def _unavailable(role: Role) -> AppError:
 def _missing(assets: list[Asset]) -> AppError:
     names = "、".join(f"「{asset.name}」" for asset in assets)
     if all(not asset.files for asset in assets):
-        return AppError("app_incomplete", f"App 少了 {names}，請重新安裝。", status=409)
-    return AppError(
-        "engine_missing", f"還沒有安裝 {names}。請到設定的「模型」頁面下載。", status=409
-    )
+        return AppError("app_incomplete", f"App 少了{names}，請重新安裝。", status=409)
+    return AppError("engine_missing", f"還沒有安裝{names}，請先到設定下載。", status=409)
 
 
 def resolve(

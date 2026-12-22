@@ -104,8 +104,6 @@ class Model(Asset):
     kind: Kind
     engine: Id | None
     """The engine of the runtime that runs it, or None when the backend opens the file itself."""
-    memory_mib: Count | None
-    """GPU memory it was measured to use, or None when nobody measured it."""
 
     @model_validator(mode="after")
     def _is_downloaded(self) -> Self:
