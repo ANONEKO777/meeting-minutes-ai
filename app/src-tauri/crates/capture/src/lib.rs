@@ -27,12 +27,17 @@ mod align;
 mod error;
 mod files;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod mono;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod platform;
 mod recorder;
 mod resample;
 mod session;
 mod supervise;
+#[cfg(not(windows))]
 mod unsupported;
+#[cfg(windows)]
+mod windows;
 
 use std::sync::Arc;
 
@@ -42,7 +47,10 @@ pub use error::CaptureError;
 pub use session::{Config, Event, Levels, Session, Summary, SystemSource};
 
 use platform::Platform;
+#[cfg(not(windows))]
 use unsupported::Current;
+#[cfg(windows)]
+use windows::Current;
 
 /// Samples per second of both tracks.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -107,7 +115,7 @@ pub struct App {
 
 /// Lists what can be recorded now. It opens no device.
 pub fn list_sources() -> Result<Sources, CaptureError> {
-    Current.sources()
+    Current::default().sources()
 }
 
 /// Opens the sources and starts to record. Sample 0 of both tracks is the moment all were open.
@@ -115,5 +123,5 @@ pub fn list_sources() -> Result<Sources, CaptureError> {
 /// Fails when any chosen source cannot be opened, and then leaves no recording behind. After this,
 /// a source that disappears leaves silence and is opened again as soon as it is back.
 pub fn start(config: Config) -> Result<Session, CaptureError> {
-    session::start(Arc::new(Current), config)
+    session::start(Arc::new(Current::default()), config)
 }

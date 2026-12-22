@@ -126,6 +126,7 @@ mod tests {
     use std::{fs, path::Path};
 
     use super::*;
+    use crate::platform::Timing;
 
     const ORIGIN: Time = Time(7_000_000_000);
 
@@ -136,6 +137,7 @@ mod tests {
     fn packet(ms: u64, value: f32) -> Packet {
         Packet {
             time: after(ms),
+            timing: Timing::Device,
             rate: 48_000,
             samples: vec![value; 480],
         }
@@ -239,5 +241,142 @@ mod tests {
             .unwrap();
         assert_eq!(error.code(), "capture_already_recorded");
         assert_eq!(fs::read(folder.path().join("system.pcm")).unwrap(), [1, 2]);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_failed_write_keeps_both_tracks_equal() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut recorder = recorder(folder.path(), [true, true]);
+        for ms in (0..2000).step_by(10) {
+            recorder.accept(Track::Mic, &packet(ms, 0.25));
+            recorder.accept(Track::System, &packet(ms, 0.25));
+        }
+        recorder.advance(after(1000)).unwrap();
+        let written = read(folder.path(), Track::Mic).len();
+
+        // On Windows another program's lock makes the write of this one track fail.
+        let system = fs::OpenOptions::new()
+            .write(true)
+            .open(folder.path().join("system.pcm"))
+            .unwrap();
+        system.lock().unwrap();
+        let failure = recorder.advance(after(2000)).err().unwrap();
+        assert_eq!(failure.code(), "capture_storage");
+        let summary = recorder.finish(after(2000), Some(failure));
+        drop(system);
+
+        assert!(summary.failure.is_some());
+        assert_eq!(summary.duration_ms, written as u64 / 16);
+        for track in [Track::Mic, Track::System] {
+            assert_eq!(read(folder.path(), track).len(), written);
+        }
+        assert_eq!(status(folder.path())["state"], "stopped");
+    }
+
+    #[test]
+    #[ignore = "needs CAPTURE_SMALL_DISK, a folder on a disk of about a megabyte"]
+    fn a_full_disk_ends_the_recording_and_keeps_it() {
+        let folder = std::path::PathBuf::from(std::env::var("CAPTURE_SMALL_DISK").unwrap());
+        let mut recorder = recorder(&folder, [true, false]);
+        let mut failure = None;
+        for ms in (0..60_000).step_by(100) {
+            for part in (0..100).step_by(10) {
+                recorder.accept(Track::Mic, &packet(ms + part, 0.25));
+            }
+            failure = recorder.advance(after(ms + 100)).err();
+            if failure.is_some() {
+                break;
+            }
+        }
+        assert_eq!(failure.as_ref().unwrap().code(), "capture_disk_full");
+        let summary = recorder.finish(after(60_000), failure);
+        println!("{summary:?}");
+        let [mic, system] = [Track::Mic, Track::System].map(|track| read(&folder, track));
+        assert_eq!(mic.len(), system.len());
+        assert_eq!(mic.len() as u64 / 16, summary.duration_ms);
+        assert!(mic[100..].iter().all(|x| *x > 8000));
+        assert_eq!(status(&folder)["state"], "stopped");
+    }
+
+    /// Two devices hear the same tone through clocks that drift apart, for three hours.
+    #[test]
+    #[ignore = "writes 700 MB; run with --release"]
+    fn three_hours_stay_aligned_in_steady_memory() {
+        const HOURS: u64 = 3;
+        const TONE: f64 = 440.0;
+        let folder = tempfile::tempdir().unwrap();
+        let mut recorder = recorder(folder.path(), [true, true]);
+        let clocks = [(48_000u32, 1.0 + 100e-6), (44_100u32, 1.0 - 100e-6)];
+        let mut sent = [0u64; 2];
+        let turn = |seconds: f64| seconds * TONE * std::f64::consts::TAU;
+        for tick in 1..=HOURS * 36_000 {
+            let now = tick as f64 / 10.0;
+            for (track, sent) in [Track::Mic, Track::System].into_iter().zip(&mut sent) {
+                let (rate, error) = clocks[track as usize];
+                let real_rate = f64::from(rate) * error;
+                let length = u64::from(rate / 100);
+                while (*sent + length) as f64 / real_rate <= now {
+                    let samples = (*sent..*sent + length)
+                        .map(|n| 0.5 * turn(n as f64 / real_rate).sin() as f32)
+                        .collect();
+                    let packet = Packet {
+                        time: Time(ORIGIN.0 + (*sent as f64 / real_rate * 1e9) as i64),
+                        timing: Timing::Device,
+                        rate,
+                        samples,
+                    };
+                    recorder.accept(track, &packet);
+                    *sent += length;
+                }
+            }
+            recorder.advance(after(tick * 100)).unwrap();
+            if tick == 600 || tick % 36_000 == 0 {
+                println!("after {now:.0} s: {} MB in use", memory_mb());
+            }
+        }
+        let summary = recorder.finish(after(HOURS * 3_600_000), None);
+        println!("{summary:?}");
+        assert_eq!(
+            (summary.duration_ms, summary.dropped_ms),
+            (HOURS * 3_600_000, 0)
+        );
+
+        let mut worst = [0.0f64; 2];
+        for (track, worst) in [Track::Mic, Track::System].into_iter().zip(&mut worst) {
+            let samples = read(folder.path(), track);
+            for (index, stretch) in samples.as_chunks::<1600>().0.iter().enumerate().skip(1) {
+                let (mut sine, mut cosine) = (0.0, 0.0);
+                for (n, sample) in stretch.iter().enumerate() {
+                    let phase = turn((index * 1600 + n) as f64 / 16_000.0);
+                    sine += f64::from(*sample) * phase.sin();
+                    cosine += f64::from(*sample) * phase.cos();
+                }
+                *worst = worst.max((cosine.atan2(sine) / turn(1.0)).abs());
+            }
+        }
+        println!(
+            "worst time error: {:.3} ms and {:.3} ms",
+            worst[0] * 1e3,
+            worst[1] * 1e3
+        );
+        assert!(worst.iter().all(|worst| *worst < 0.001));
+    }
+
+    #[cfg(not(windows))]
+    fn memory_mb() -> u64 {
+        0
+    }
+
+    #[cfg(windows)]
+    fn memory_mb() -> u64 {
+        use windows::Win32::System::{
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::GetCurrentProcess,
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        let size = size_of_val(&counters) as u32;
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) }.unwrap();
+        counters.PagefileUsage as u64 / 1_000_000
     }
 }

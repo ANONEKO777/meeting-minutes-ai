@@ -60,7 +60,8 @@ pub struct Levels {
 pub enum Event {
     /// The source is gone. Its track is silent until it is back.
     Lost { track: Track },
-    /// The source is back, or the recording moved to another device.
+    /// The recording started with this device or app, moved to it, or has it back. The chosen
+    /// device is not always the one: while it is unplugged the default one is used.
     Connected { track: Track, name: String },
     /// The computer slept or stood still. That stretch is silent on both tracks.
     Interrupted { ms: u64 },
@@ -85,6 +86,8 @@ pub struct Session {
     levels: Arc<[AtomicU32; 2]>,
     events: Events,
     writer: Option<JoinHandle<Summary>>,
+    #[cfg(all(test, windows))]
+    pub(crate) origin: Time,
 }
 
 #[derive(Clone, Default)]
@@ -193,7 +196,8 @@ pub(crate) fn start_tracks(
     // What came in while the last source was still opening lies before the recording.
     packets.try_iter().for_each(drop);
     lost.clear();
-    let recorder = Recorder::create(&folder, recorded, clock(), lost)?;
+    let origin = clock();
+    let recorder = Recorder::create(&folder, recorded, origin, lost)?;
     let stop = Arc::new(OnceLock::new());
     let levels = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
     let writer = Writer {
@@ -212,6 +216,8 @@ pub(crate) fn start_tracks(
         levels,
         events,
         writer: Some(writer),
+        #[cfg(all(test, windows))]
+        origin,
     })
 }
 
@@ -430,6 +436,7 @@ mod tests {
         let fake = Fake::default();
         let started = Instant::now();
         let session = start(Arc::new(fake.clone()), microphone(folder.path())).unwrap();
+        wait_for(&session, &connected());
         thread::sleep(Duration::from_millis(600));
         assert!((session.levels().mic - 0.5).abs() < 0.05);
 
@@ -458,6 +465,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let fake = Fake::default();
         let session = start(Arc::new(fake.clone()), microphone(folder.path())).unwrap();
+        wait_for(&session, &connected());
         fake.0.moved.store(true, Ordering::SeqCst);
         wait_for(&session, &connected());
         session.stop();
@@ -469,7 +477,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let fake = Fake::default();
         let session = start(Arc::new(fake.clone()), microphone(folder.path())).unwrap();
+        wait_for(&session, &connected());
         fake.0.mute.store(true, Ordering::SeqCst);
+        wait_for(&session, &Event::Lost { track: Track::Mic });
         wait_for(&session, &connected());
         session.stop();
     }
