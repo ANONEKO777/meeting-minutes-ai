@@ -3,9 +3,10 @@
     sh scripts/m0/asr/run.sh 1.0 recognise.py alimeeting qwen
     sh scripts/m0/asr/run.sh 0.7 recognise.py synthetic whisper-served --terms own
 
-A call does one input, keeps it and says whether more are left, so no run holds the model slot
-for long. The engines write each chunk's JSON as soon as it is done, and those files stay in
-`partial/` until the input is complete, so a stopped call goes on at the chunk where it was.
+A call does four inputs, about three minutes, keeps them and says whether more are left, so no run
+holds the model slot for long. The engines write each chunk's JSON as soon as it is done, and those
+files stay in `partial/` until the call is complete, so a stopped call goes on at the chunk where
+it was.
 
 `--terms own` gives the engine the meeting's own term list in Simplified characters, `own-tw` the
 same in Traditional ones, and `other` the list of another meeting, which shows what a wrong list
@@ -77,7 +78,7 @@ def main() -> int:
     parser.add_argument("corpus")
     parser.add_argument("config", choices=CONFIGS)
     parser.add_argument("--terms", choices=("own", "own-tw", "other"))
-    parser.add_argument("--at-once", type=int, default=1, help="inputs in one call")
+    parser.add_argument("--at-once", type=int, default=4, help="inputs in one call")
     parser.add_argument("--left", action="store_true", help="only say whether inputs are left")
     options = parser.parse_args()
     config = CONFIGS[options.config]

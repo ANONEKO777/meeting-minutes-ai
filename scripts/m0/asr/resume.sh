@@ -22,17 +22,17 @@ small() {
 large() {
   run 1.0 recognise.py alimeeting qwen
   run 1.0 recognise.py alimeeting tea
-  run 1.0 recognise.py alimeeting qwen-align
-  run 1.0 recognise.py alimeeting qwen-pause
   for terms in "" "--terms own" "--terms own-tw" "--terms other"; do
     run 1.0 recognise.py synthetic qwen $terms
   done
-  run 1.0 recognise.py alimeeting qwen --terms own
   run 1.0 recognise.py synthetic tea
   run 1.0 recognise.py synthetic tea --terms own-tw
+  run 1.0 speed.py whisper qwen qwen-align tea
+  run 1.0 recognise.py alimeeting qwen-align
   run 1.0 recognise.py aishell4 qwen
   run 1.0 recognise.py aishell4 tea
-  run 1.0 speed.py whisper qwen qwen-align
+  run 1.0 recognise.py alimeeting qwen --terms own
+  run 1.0 recognise.py alimeeting qwen-pause
   run 3.5 speed.py --rounds 1 --minutes 2 whisper-cpu qwen-cpu
 }
 small &

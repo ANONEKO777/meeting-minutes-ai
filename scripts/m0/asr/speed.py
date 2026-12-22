@@ -1,7 +1,6 @@
 """Speed and memory: one round over the same audio, every configuration once.
 
-    python scripts/model_slot.py --need-gb 2.7 -- \\
-        uv run python scripts/m0/asr/speed.py whisper qwen qwen-align
+    sh scripts/m0/asr/run.sh 1.0 speed.py whisper qwen qwen-align
 
 Each call adds a round to `speed.json` until there are `--rounds`, and starts one configuration
 later than the call before, so none always runs first. Loading the model counts. `--left` says
