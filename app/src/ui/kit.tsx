@@ -1,5 +1,6 @@
 import { type ComponentProps, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, X } from "lucide-react";
+import { COMMAND_KEY, OS, hasCommandKey } from "../api/platform";
 import { Store, useStore } from "../state/store";
 import type { Toast } from "../state/app";
 
@@ -195,15 +196,32 @@ function MenuPopup({ anchor, label, entries }: OpenMenu) {
   );
 }
 
-/** A text box as tall as its text. Enter saves, Escape puts the old text back, and leaving it saves. */
+/** What else can be done with the text while it is open. */
+export interface EditorAction {
+  readonly label: string;
+  /** What to do first, shown while the action is not possible. */
+  readonly hint: string;
+  readonly icon: ReactNode;
+  /** The action for the text and the place of the cursor, or null where it is not possible. */
+  readonly at: (text: string, caret: number) => (() => void) | null;
+}
+
+/**
+ * A text box as tall as its text. Enter saves, Escape puts the old text back, and leaving it saves.
+ * `action` runs with the command key and Enter, or with its button, and takes the place of saving.
+ */
 export function TextEditor(props: {
   readonly value: string;
   readonly label: string;
   readonly placeholder?: string;
   readonly onSave: (text: string) => void;
   readonly onClose: () => void;
+  readonly action?: EditorAction;
 }) {
+  const { action } = props;
   const [text, setText] = useState(props.value);
+  const [caret, setCaret] = useState(props.value.length);
+  const box = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
   const finish = (save: boolean) => {
     if (done.current) return;
@@ -212,27 +230,51 @@ export function TextEditor(props: {
     if (save && next !== props.value.trim()) props.onSave(next);
     props.onClose();
   };
+  const act = () => {
+    const run = action?.at(text, box.current?.selectionStart ?? 0);
+    if (done.current || !run) return;
+    done.current = true;
+    run();
+    props.onClose();
+  };
+  const possible = action?.at(text, caret) != null;
   return (
-    <span className="grow" data-text={`${text} `}>
-      <textarea
-        rows={1}
-        autoFocus
-        aria-label={props.label}
-        placeholder={props.placeholder}
-        value={text}
-        onFocus={(e) => e.target.setSelectionRange(text.length, text.length)}
-        onChange={(e) => setText(e.target.value.replace(/\n/g, " "))}
-        onBlur={() => finish(true)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (composing(e)) return;
-          if (e.key === "Enter" || e.key === "Escape") {
-            e.preventDefault();
-            finish(e.key === "Enter");
-          }
-        }}
-      />
-    </span>
+    <>
+      <span className="grow" data-text={`${text} `}>
+        <textarea
+          ref={box}
+          rows={1}
+          autoFocus
+          aria-label={props.label}
+          placeholder={props.placeholder}
+          value={text}
+          onFocus={(e) => e.target.setSelectionRange(text.length, text.length)}
+          onChange={(e) => setText(e.target.value.replace(/\n/g, " "))}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onBlur={() => finish(true)}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (composing(e)) return;
+            if (e.key === "Enter" || e.key === "Escape") {
+              e.preventDefault();
+              if (action && e.key === "Enter" && hasCommandKey(e)) act();
+              else finish(e.key === "Enter");
+            }
+          }}
+        />
+      </span>
+      {action && (
+        // A press must not take the focus, because that would end the writing. `disabled` would let it through to the row.
+        <div className="editor-action" onMouseDown={(e) => e.preventDefault()}>
+          <Button aria-disabled={!possible} onClick={act}>
+            {action.icon}
+            {action.label}
+            <kbd>{COMMAND_KEY[OS]}Enter</kbd>
+          </Button>
+          {!possible && <span className="hint">{action.hint}</span>}
+        </div>
+      )}
+    </>
   );
 }
 

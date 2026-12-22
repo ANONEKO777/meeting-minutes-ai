@@ -312,6 +312,25 @@ export function createMock() {
         return Object.assign(line, body, { origin: "user" });
       },
     ],
+    [
+      "POST",
+      "/api/meetings/:id/utterances/:sub/split",
+      ({ id, sub, body: { at, new_id } }) => {
+        const { transcript, minutes } = find(id);
+        const line = transcript.utterances.find((u) => u.id === sub);
+        if (!line) throw new Refusal(404, "utterance_not_found", "找不到這句話。");
+        const chars = [...line.text];
+        const halves = [chars.slice(0, at), chars.slice(at)].map((half) => half.join("").trim());
+        if (halves.includes("")) throw new Refusal(422, "nothing_to_split", "切開的位置前後都要有字。請把游標移到另一個人開始說話的地方。");
+        const cut_ms = line.start_ms + Math.floor(((line.end_ms - line.start_ms) * at) / chars.length);
+        const second = { ...line, id: new_id, start_ms: cut_ms, text: halves[1], origin: "user" };
+        Object.assign(line, { end_ms: cut_ms, text: halves[0], origin: "user" });
+        transcript.utterances.splice(transcript.utterances.indexOf(line) + 1, 0, second);
+        const notes = minutes ? [...minutes.decisions, ...minutes.action_items, ...minutes.open_questions, ...minutes.chapters.flatMap((c) => c.points)] : [];
+        for (const n of notes) n.evidence = n.evidence.flatMap((e) => (e === sub ? [sub, new_id] : [e]));
+        return transcript;
+      },
+    ],
     ["PUT", "/api/meetings/:id/minutes", ({ id, body }) => (find(id).minutes = body)],
     ["GET", "/api/setup", setup],
     [

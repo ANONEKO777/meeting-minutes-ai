@@ -525,6 +525,10 @@ button.caption-words:hover {
 .line > .grow textarea {
   line-height: 1.7;
 }
+.line > .editor-action {
+  grid-area: 2 / 3;
+  padding: 7px 0 6px 7px;
+}
 .line-more::before {
   content: "⋯";
   font-size: 18px;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readCaption, readDetail, readItemId, readMinutes, readSpeakerId, readUtteranceId } from "../api/types";
 import { putCaption } from "./captions";
-import { addItem, editItem, editLine, mergeOwner, mergeSpeakers, removeItem, renameSpeaker } from "./edits";
+import { addItem, citeBothHalves, cutAt, editItem, editLine, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, splitLine } from "./edits";
 import { clock, fileName, nameOf, span, titleFromPath, when } from "./format";
 import { type JobState, onJobEvent } from "./job";
 import { findLines, lineAt, pieces } from "./lines";
@@ -89,6 +89,27 @@ describe("edits", () => {
     const edited = editLine(transcript, readUtteranceId("u3", "id"), { text: "不好" });
     expect(edited.utterances[2]).toMatchObject({ text: "不好", origin: "user", speaker_id: "b" });
     expect(edited.utterances[1]).toBe(transcript.utterances[1]);
+  });
+  it("cuts only where both sides have words", () => {
+    const text = "先補文件，好。";
+    expect([0, 1, 4, 5, 6, 7].map((caret) => cutAt(text, caret)?.at ?? null)).toEqual([null, 1, 4, 5, null, null]);
+    expect(cutAt("", 0)).toBeNull();
+    expect(cutAt("  先補 ", 3)).toEqual({ text: "先補", at: 1 });
+    expect(cutAt("𠮷野家好", 4)).toEqual({ text: "𠮷野家好", at: 3 });
+  });
+  it("gives each half its share of the time and keeps the lines in order", () => {
+    const t = { ...transcript, utterances: [{ ...transcript.utterances[0]!, text: "𠮷野家好 我來寫" }, { ...transcript.utterances[1]!, start_ms: 4000, end_ms: 4500 }] };
+    const half = readUtteranceId("half", "id");
+    expect(splitLine(t, t.utterances[0]!.id, 5, half).utterances.map((u) => [u.id, u.start_ms, u.end_ms, u.text, u.origin])).toEqual([
+      ["u1", 0, 6250, "𠮷野家好", "user"],
+      ["u2", 4000, 4500, "好", "model"],
+      ["half", 6250, 10000, "我來寫", "user"],
+    ]);
+  });
+  it("points at both halves of a cut line and at nothing else new", () => {
+    const cited = citeBothHalves(minutes, readUtteranceId("u1", "id"), readUtteranceId("half", "id"));
+    expect(cited.chapters[0]?.points[0]).toMatchObject({ evidence: ["u1", "half"], origin: "model" });
+    expect([cited.decisions, cited.action_items]).toEqual([minutes.decisions, minutes.action_items]);
   });
   it.each(["p1", "d1", "a1"])("edits and removes %s wherever it is", (id) => {
     const item = readItemId(id, "id");
