@@ -39,8 +39,10 @@ from backend.engines.crispasr import CrispAsr
 
 ALONE = "voice alone"
 WAYS = (ALONE, "untouched", "filter", "full")
-DELAY_MS = {(-15, True): 10, (-5, True): 50, (5, True): 250}
-DELAY_MS |= {(-15, False): 50, (-5, False): 250, (5, False): 10}
+DELAY_MS = {
+    **{(-15, True): 10, (-5, True): 50, (5, True): 250},
+    **{(-15, False): 50, (-5, False): 250, (5, False): 10},
+}
 """One delay for each loudness and noise, so that each delay is heard with both noises."""
 CHOSEN = {
     **{one: one for one in ("headset", "speaker-15", "speaker-5", "speaker+5", "switched-on")},

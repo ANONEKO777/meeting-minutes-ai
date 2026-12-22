@@ -133,7 +133,10 @@ class EchoRemover:
         self._powers = np.zeros((2, _AROUND), np.float32)
 
     def remove(self, mic: Samples, system: Samples) -> Samples:
-        """`mic` without the computer's sound, by what was learnt before each moment."""
+        """`mic` without the computer's sound, by what was learnt before each moment. A piece may
+        be empty."""
+        if not len(mic):
+            return mic
         heard, played = self._hear(mic, system)
         rest = _quietest(mic, [heard - _echo(self._filter, heard, played)])
         return self._silence_echoes(mic, rest, after=0)

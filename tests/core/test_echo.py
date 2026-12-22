@@ -107,6 +107,7 @@ def test_the_size_of_the_pieces_does_not_matter() -> None:
     others = talk(8, who=1)
     mic, system = pcm(heard(others, delay_ms=40, gain=0.5)), pcm(others)
     assert np.array_equal(cleaned(mic, system, blocks=1), cleaned(mic, system, blocks=1000))
+    assert len(EchoRemover().remove(mic[:0], system[:0])) == 0
 
 
 def test_a_loudspeaker_that_is_switched_on_later_is_learnt() -> None:

@@ -143,11 +143,12 @@ def _seldom(voice: Audio, said: tuple[Said, ...], seed: int) -> tuple[Audio, tup
     between turns already."""
     chosen: list[Said] = []
     left_ms = LENGTH_S * 1000 // 6
-    for at in np.random.default_rng(seed).permutation(len(said)):
+    order: list[int] = np.random.default_rng(seed).permutation(len(said)).tolist()
+    for turn in (said[at] for at in order):
         if left_ms <= 0:
             break
-        chosen.append(said[at])
-        left_ms -= said[at].end_ms - said[at].start_ms
+        chosen.append(turn)
+        left_ms -= turn.end_ms - turn.start_ms
     out = np.zeros_like(voice)
     for turn in chosen:
         part = slice(turn.start_ms * RATE // 1000, turn.end_ms * RATE // 1000)
