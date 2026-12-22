@@ -1,0 +1,42 @@
+[project]
+name = "meeting-minutes-ai"
+version = "0.1.0"
+description = "Local meeting transcripts and minutes for Mandarin meetings"
+requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastapi>=0.162.0",
+    "numpy>=2.4.6",
+    "onnxruntime>=1.31.1",
+    "opencc-purepy>=1.5.2,<1.6",
+    "python-docx>=1.1",
+    "uvicorn>=0.54.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend"]
+
+[dependency-groups]
+dev = ["httpx>=0.28.1", "pyright>=1.1.380", "pytest>=8.3", "ruff>=0.6"]
+build = ["pyinstaller>=6.11"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pyright]
+include = ["backend", "scripts", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"

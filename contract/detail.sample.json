@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "meeting": {"id": "m1", "title": "產品週會", "created_at": "2026-12-22T10:00:00+08:00", "duration_ms": 21000, "source": "recorded", "state": "done", "speaker_count": 2, "series_id": null},
+  "transcript": {
+    "speakers": [
+      {"id": "s1", "label": "說話者 1", "name": "小王"},
+      {"id": "s2", "label": "說話者 2", "name": null}
+    ],
+    "utterances": [
+      {"id": "u1", "start_ms": 0, "end_ms": 6200, "speaker_id": "s1", "text": "這週先把 API 文件補齊，下週三給測試組。", "track": "mic", "origin": "model"},
+      {"id": "u2", "start_ms": 6400, "end_ms": 12800, "speaker_id": "s2", "text": "好，那文件我來寫。", "track": "system", "origin": "user"},
+      {"id": "u3", "start_ms": 13000, "end_ms": 21000, "speaker_id": null, "text": "伺服器預算還沒確定。", "track": "system", "origin": "model"}
+    ]
+  },
+  "minutes": {
+    "summary": "本週先補齊 API 文件，預算待確認。",
+    "summary_origin": "model",
+    "chapters": [
+      {"id": "c1", "title": "API 文件", "start_ms": 0, "end_ms": 12800, "points": [
+        {"id": "p1", "text": "API 文件要先補齊", "evidence": ["u1"], "origin": "model"}
+      ]}
+    ],
+    "decisions": [{"id": "d1", "text": "API 文件下週三交給測試組", "evidence": ["u1"], "origin": "model"}],
+    "action_items": [{"id": "a1", "text": "撰寫 API 文件", "owner": "s2", "owner_text": null, "due": "下週三", "status": "open", "evidence": ["u1", "u2"], "origin": "model"}],
+    "open_questions": [{"id": "q1", "text": "伺服器預算是多少", "evidence": ["u3"], "origin": "model"}],
+    "terms": [{"text": "API", "kind": "term", "count": 1, "first": "u1"}]
+  },
+  "active_job": null
+}

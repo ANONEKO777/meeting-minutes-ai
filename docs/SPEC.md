@@ -1,0 +1,119 @@
+# 規格：各部分怎麼接在一起
+
+這份文件是平行開發的共用契約。型別的正本是 `backend/core/model.py`，範例是 `contract/detail.sample.json`。要改契約，先改這裡和型別，再改實作。
+
+## 1. 資料流
+
+```
+匯入檔案 ─→ audio.wav ─┐
+                       ├→ VAD → ASR → 說話者分離 → 合併 → 逐字稿 → 會議紀錄
+錄音 ─→ mic.pcm ───────┤
+     └→ system.pcm ────┴→ 即時字幕（錄音進行中）
+```
+
+- 錄音由 Tauri 的 Rust 端直接寫檔，後端只讀。後端當掉時錄音不會中斷。
+- 錄音分兩軌：`mic` 是使用者，`system` 是電腦播放的聲音。即時字幕用音軌分「我方」與「對方」，不在即時階段跑說話者分離。
+- 錄音停止後跑完整流程，產出有說話者的逐字稿。即時字幕不當成最後的逐字稿。
+- 任何時候只有一個模型程序。即時字幕進行中，不開始其他工作。
+
+## 2. 會議資料夾
+
+`<資料夾>/meetings/<meeting id>/`
+
+| 檔案 | 內容 | 唯一的寫入者 |
+| --- | --- | --- |
+| `meeting.json` | `Meeting` | 後端 `MeetingStore` |
+| `mic.pcm`、`system.pcm` | 16 kHz、單聲道、s16le、無檔頭，只往後加。兩軌的第 0 個取樣是同一時刻，沒有聲音時補零 | Rust 錄音端 |
+| `recording.json` | `{"schema_version":1,"state":"recording"｜"stopped","dropped_ms":n}`，以換名方式覆寫 | Rust 錄音端 |
+| `audio.wav` | 16 kHz 單聲道，播放與辨識共用 | 後端 AUDIO 步驟 |
+| `cache/<step>.json` | 每一步的結果，附輸入指紋。指紋相同就跳過 | 後端管線 |
+| `transcript.json` | `Transcript` | 後端 `MeetingStore` |
+| `minutes.json` | `Minutes` | 後端 `MeetingStore` |
+
+所有 JSON 都有 `schema_version`，先寫暫存檔再換名。
+
+## 3. HTTP
+
+後端只聽 `127.0.0.1`，啟動時印出 `READY port=<n> token=<t>`。每個請求都要帶 `Authorization: Bearer <token>`；`<audio>` 與 `EventSource` 不能帶標頭，所以音檔和事件流另外接受 `?token=`。錯誤的格式是 `{"error":{"code":"...","message":"繁體中文"}}`。
+
+| 方法與路徑 | 內容 | 負責 |
+| --- | --- | --- |
+| `GET /api/health` | `{"ok":true,"version":"..."}` | core |
+| `GET /api/meetings` | `{"meetings":[Meeting]}`，新的在前 | core |
+| `POST /api/meetings/import` | `{"path","title"?,"speaker_count"?}` → `Meeting` | core |
+| `POST /api/meetings/record` | `{"title"?}` → `{"meeting":Meeting,"folder":"..."}`，外殼把音軌寫進 `folder` | core |
+| `POST /api/meetings/{id}/recorded` | 錄音已停止 → `Meeting` | core |
+| `GET /api/meetings/{id}` | 同 `contract/detail.sample.json` | core |
+| `PATCH /api/meetings/{id}` | `{"title"?,"speaker_count"?,"series_id"?}` | core |
+| `DELETE /api/meetings/{id}` | 刪除整個資料夾 | core |
+| `GET /api/meetings/{id}/audio` | `audio.wav`，支援 Range | core |
+| `POST /api/meetings/{id}/process` | `{"from_step"?}` → `{"job_id"}` | core |
+| `PATCH /api/meetings/{id}/speakers/{sid}` | `{"name"}` | core |
+| `POST /api/meetings/{id}/speakers/merge` | `{"from","into"}` | core |
+| `PATCH /api/meetings/{id}/utterances/{uid}` | `{"text"?,"speaker_id"?}`，改完 `origin` 是 `user` | core |
+| `PUT /api/meetings/{id}/minutes` | 整份 `Minutes`，使用者改過的項目 `origin` 是 `user` | core |
+| `GET /api/meetings/{id}/export?format=` | `md`、`docx`、`srt`、`vtt`、`mindmap.md` | core |
+| `GET /api/jobs/{id}/events` | SSE，見下 | core |
+| `POST /api/jobs/{id}/cancel` | | core |
+| `POST /api/live/{meeting id}/start`、`/stop` | 開始或停止即時字幕 | live |
+| `GET /api/live/{meeting id}/events` | SSE，`event: caption`，資料是 `LiveCaption` | live |
+| `GET /api/setup` | 硬體、建議的設定檔、每個模型的大小、授權與狀態 | manager |
+| `POST /api/setup/downloads` | `{"ids":[...]}` → `{"job_id"}`，事件格式和工作相同 | manager |
+
+工作事件：`event` 是 `status`、`progress`、`done`、`failed`、`cancelled` 其中之一。`progress` 的資料是 `{"step","fraction","overall"}`。訂閱時從第一個事件重播。
+
+心智圖與發言時間統計由 `Transcript` 和 `Minutes` 推算，不另外存檔。
+
+## 4. 後端模組的接口
+
+```python
+class Recognizer(Protocol):
+    def transcribe(self, wav: Path, spans: Sequence[Span], track: Track, *,
+                   terms: Sequence[str], progress: Callable[[float], None],
+                   cancel: threading.Event) -> list[AsrSegment]: ...
+
+class Diarizer(Protocol):
+    def diarize(self, wav: Path, spans: Sequence[Span], *, speaker_count: int | None,
+                progress: Callable[[float], None], cancel: threading.Event) -> list[SpeakerTurn]: ...
+
+class MinutesWriter(Protocol):
+    def write(self, transcript: Transcript, *, keep: Minutes | None,
+              progress: Callable[[float], None], cancel: threading.Event) -> Minutes: ...
+```
+
+- 這三個 Protocol 放在 `backend/core/ports.py`，由 core 擁有。
+- 文字一律在辨識之後用 `opencc-purepy` 的 `s2tw` 轉成繁體，只轉字、不換詞。依據是字幕專案的 `docs/ZH-ASR-DECISION.md`。
+- `keep` 是上一份紀錄。`origin` 是 `user` 的項目原樣保留。
+- 模型寫的決議、待辦、重點都要有 `evidence`，指向真實存在的 `Utterance`。沒有就丟掉。
+- 給人看的失敗一律丟 `AppError(code, 繁體中文訊息)`。
+
+## 5. 誰擁有哪些路徑
+
+| 單位 | 可以寫的路徑 |
+| --- | --- |
+| core | `backend/main.py`、`backend/api/`（`live.py`、`setup.py` 除外）、`backend/core/`、`backend/engines/`、`tests/core/` |
+| live | `backend/live/`、`backend/api/live.py`、`tests/live/` |
+| manager | `backend/manager/`、`backend/api/setup.py`、`tests/manager/` |
+| minutes | `backend/llm/`、`backend/minutes/`、`tests/minutes/` |
+| shell | `app/src-tauri/`（`crates/capture/` 除外） |
+| capture | `app/src-tauri/crates/capture/` |
+| ui | `app/` 其餘部分 |
+| m0-asr | `scripts/m0/asr/`、`docs/m0/asr.md` |
+| m0-diar | `scripts/m0/diar/`、`docs/m0/diarization.md` |
+
+`backend/core/model.py`、`contract/`、`pyproject.toml`、`uv.lock` 和本文件由協調者擁有。需要改動時寫在回報裡。
+
+`backend/api/live.py` 和 `setup.py` 各自提供 `def router(...) -> APIRouter`，由 core 的 `main.py` 掛上。
+
+外殼提供給視窗的指令：
+
+| 指令 | 結果 |
+| --- | --- |
+| `backend_info` | `{port, token}` |
+| `pick_audio_file` | 路徑或 null |
+| `save_file_as` | `{suggested_name, bytes}` 寫到使用者選的位置 |
+| `list_capture_sources` | `{microphones:[{id,name}], outputs:[{id,name}], apps:[{pid,name}]}` |
+| `start_capture` | `{folder, microphone: id｜null, system: {kind:"output",id}｜{kind:"app",pid}｜null}` |
+| `stop_capture` | `{duration_ms, dropped_ms}` |
+| `capture_levels` 事件 | `{mic, system}`，0 到 1，每 100 毫秒 |
+| `update_check`、`update_install` | 沿用字幕專案 |

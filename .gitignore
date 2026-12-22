@@ -1,0 +1,49 @@
+# 會議錄音與逐字稿：一律不進 git
+*.wav
+*.pcm
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.opus
+*.wma
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.srt
+*.vtt
+/meetings/
+/recordings/
+/transcripts/
+transcript.json
+minutes.json
+meeting.json
+!/contract/*.json
+
+# 模型與執行環境
+*.gguf
+*.onnx
+*.bin
+/models/
+/runtimes/
+
+# 金鑰
+*.key
+.env
+.env.*
+
+# 建置與暫存
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+build/
+target/
+/.work/
+/.worktrees/
+.audit/
