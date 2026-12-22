@@ -11,12 +11,12 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from common import Turn, read_wav, score_der
+from common import Turn, map_wav, score_der
 from nemotron import open_session, speaker_probabilities, turns_from
 
 
 def main() -> None:
-    audio = read_wav(Path(sys.argv[1]))
+    audio = map_wav(Path(sys.argv[1]))
     reference: list[Turn] = []
     for line in Path(sys.argv[2]).read_text().splitlines():
         field = line.split()

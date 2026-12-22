@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-from common import MODELS, Audio, Turn, merged
+from common import MODELS, Pcm, Turn, as_float, merged
 from numpy.typing import NDArray
 from ort_model import open_model
 
@@ -122,7 +122,7 @@ class SpeakerCache:
 
 
 def speaker_probabilities(
-    audio: Audio, run: Session, progress: Callable[[float], None] | None = None
+    audio: Pcm, run: Session, progress: Callable[[float], None] | None = None
 ) -> Floats:
     """One row for each 10 ms and one column for each of eight speaker slots."""
     cache = SpeakerCache()
@@ -137,11 +137,14 @@ def speaker_probabilities(
         size = (frames - 1) * HOP + FFT
         stop = min(offset + available, start + size)
         first = max(0, start)
-        previous = audio[max(0, first - 1) : stop - 1]
+        samples = as_float(audio[max(0, first - 1) : stop])
+        previous = samples[:-1]
         if first == 0:
             previous = np.concatenate([np.zeros(1, dtype=np.float32), previous])
         window = np.zeros(size, dtype=np.float32)
-        window[first - start : stop - start] = audio[first:stop] - np.float32(0.97) * previous
+        window[first - start : stop - start] = (
+            samples[-(stop - first) :] - np.float32(0.97) * previous
+        )
         logits, embeds, silence = run(window, valid, cache.context)
         current = logits[len(cache.context) * FACTOR :]
         rows.append(_sigmoid(current[:commit]))

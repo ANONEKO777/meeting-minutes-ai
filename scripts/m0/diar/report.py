@@ -29,6 +29,7 @@ from infer import result_path
 TUNE_GROUPS = ("S_R003", "M_R003")
 """Rooms used for tuning, with 5 and 6 people. L_R003 (6), L_R004 (7) and S_R004 (5) stay unseen."""
 SCORINGS = [(250, True), (250, False), (0, True), (0, False)]
+PER_HOUR = ("lines", "reassign", "reassign over 1 s", "split")
 Settings = dict[str, Any]
 Diarize = Callable[[Meeting, int | None, Settings], list[Turn]]
 
@@ -128,14 +129,15 @@ def table(engine: str, corpora: Sequence[str]) -> dict[str, Any]:
                     f"{name:16} n={len(meetings):2} {key:28}",
                     *(f"{v:5.1f}" for v in row[key].values()),
                 )
-            work: list[tuple[int, int, int]] = []
+            work: list[tuple[int, int, int, int]] = []
             for meeting in meetings:
                 turns = run(meeting, len(meeting.speakers) if given else None, settings)
                 _, names = score_der(meeting.turns, turns, meeting.duration, collar=0, overlap=True)
                 work.append(turn_corrections(meeting.turns, turns, names, meeting.duration))
             hours = sum(m.duration for m in meetings) / 3_600_000
-            lines, reassign, split = (round(sum(part) / hours) for part in zip(*work, strict=True))
-            row["per_hour"] = {"lines": lines, "reassign": reassign, "split": split}
+            sums = [round(sum(part) / hours) for part in zip(*work, strict=True)]
+            row["per_hour"] = dict(zip(PER_HOUR, sums, strict=True))
+            row["corrections"] = {m.id: w for m, w in zip(meetings, work, strict=True)}
             print(f"{name:16} per hour: {row['per_hour']}")
             tally = Counter(row["counts"])
             print(f"{name:16} (true, found): {dict(sorted(tally.items()))}")

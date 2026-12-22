@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import psutil
-from common import RUNS, Audio, load_meetings, read_wav
+from common import RUNS, as_float, load_meetings, map_wav
 
 
 def result_path(engine: str, corpus: str, name: str) -> Path:
@@ -41,7 +41,7 @@ def main() -> int:
                 continue
             if done == options.limit:
                 return 3
-            audio: Audio = read_wav(meeting.wav)
+            audio = map_wav(meeting.wav)
             started = time.perf_counter()
             if engine == "nemotron":
                 from nemotron import open_session, speaker_probabilities
@@ -53,13 +53,16 @@ def main() -> int:
             elif engine == "segment":
                 from clustering import segment
 
-                arrays = {"labels": segment(audio, threads=options.threads).labels}
+                arrays = {"labels": segment(as_float(audio), threads=options.threads).labels}
             else:
                 from clustering import SAMPLE_RATE, Local, embed
 
                 labels = np.load(result_path("segment", corpus, meeting.id))["labels"]
                 voices = embed(
-                    audio, Local(labels, SAMPLE_RATE, len(audio)), engine, threads=options.threads
+                    as_float(audio),
+                    Local(labels, SAMPLE_RATE, len(audio)),
+                    engine,
+                    threads=options.threads,
                 )
                 arrays = {
                     "pairs": voices.pairs,

@@ -63,7 +63,8 @@ def words_path(meeting: Meeting, cut: str) -> Path:
     return WORK / "diar" / "words" / meeting.corpus / f"{meeting.id}.{cut}.json"
 
 
-def recognise_all(meetings: Sequence[Meeting]) -> None:
+def recognise_next(meetings: Sequence[Meeting]) -> int:
+    """One missing recognition, so the model slot is held for minutes only. 3 when it did one."""
     for meeting in meetings:
         audio = read_wav(meeting.wav)
         for cut in ("vad", *(f"turns-{s}" for s in SOURCES)):
@@ -91,6 +92,8 @@ def recognise_all(meetings: Sequence[Meeting]) -> None:
                 f"{meeting.id} {cut}: {len(cuts)} cuts, {sent / 1000:.0f} s sent, {seconds:.0f} s",
                 flush=True,
             )
+            return 3
+    return 0
 
 
 def load_words(meeting: Meeting, cut: str) -> list[Spoken]:
@@ -277,7 +280,7 @@ def score(meetings: Sequence[Meeting]) -> None:
         )
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=("recognise", "score"))
     parser.add_argument("corpus")
@@ -285,10 +288,10 @@ def main() -> None:
     options = parser.parse_args()
     meetings = [m for m in load_meetings(options.corpus) if m.id in options.ids]
     if options.step == "recognise":
-        recognise_all(meetings)
-    else:
-        score(meetings)
+        return recognise_next(meetings)
+    score(meetings)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

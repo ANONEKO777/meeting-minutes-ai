@@ -21,6 +21,7 @@ RUNS = WORK / "diar" / "runs"
 MODELS = WORK / "diar" / "models"
 
 Audio = NDArray[np.float32]
+Pcm = NDArray[np.int16]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,12 +72,26 @@ def load_meetings(corpus: str) -> list[Meeting]:
     return meetings
 
 
+def map_wav(path: Path) -> Pcm:
+    """The samples left on disk, so a long meeting costs no memory."""
+    with path.open("rb") as file:
+        with wave.open(file) as source:
+            if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (
+                SAMPLE_RATE,
+                1,
+                2,
+            ):
+                raise ValueError(f"{path.name} is not 16 kHz mono s16")
+            offset, count = file.tell(), source.getnframes()
+    return np.memmap(path, "<i2", "r", offset, (count,))
+
+
 def read_wav(path: Path) -> Audio:
-    with wave.open(str(path), "rb") as source:
-        if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (16000, 1, 2):
-            raise ValueError(f"{path.name} is not 16 kHz mono s16")
-        data = source.readframes(source.getnframes())
-    return np.asarray(np.frombuffer(data, "<i2") / np.float32(32768), dtype=np.float32)
+    return as_float(map_wav(path))
+
+
+def as_float(samples: Pcm) -> Audio:
+    return np.asarray(samples / np.float32(32768), dtype=np.float32)
 
 
 def write_wav(path: Path, audio: Audio) -> None:
@@ -225,8 +240,8 @@ def score_der(
 
 def turn_corrections(
     ref: Sequence[Turn], hyp: Sequence[Turn], mapping: Mapping[str, str], duration: int
-) -> tuple[int, int, int]:
-    """Lines a transcript would show, lines to reassign, and lines to split.
+) -> tuple[int, int, int, int]:
+    """Lines a transcript would show, lines to reassign, those of them over 1 s, and lines to split.
 
     A line is one speaker's turns with pauses under 1 s. A moment is wrong when somebody talks in
     the reference and the line's speaker does not. Edges of 250 ms are forgiven. A line is
@@ -245,7 +260,7 @@ def turn_corrections(
             row[-1] = Turn(row[-1].start, max(row[-1].end, turn.end), turn.speaker)
         else:
             row.append(turn)
-    total = reassign = split = 0
+    total = reassign = long = split = 0
     for line in (line for row in lines.values() for line in row if line.end - line.start >= 300):
         part = slice(line.start // 10, line.end // 10)
         speech = talking[part]
@@ -255,10 +270,11 @@ def turn_corrections(
         total += 1
         if 2 * wrong.sum() > speech.sum():
             reassign += 1
+            long += line.end - line.start >= 1000
         else:
             edges = np.flatnonzero(np.diff(np.pad(wrong.astype(np.int8), 1))).reshape(-1, 2)
             split += bool(len(edges) and (edges[:, 1] - edges[:, 0]).max() >= 100)
-    return total, reassign, split
+    return total, reassign, long, split
 
 
 def edit_distance(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> int:
