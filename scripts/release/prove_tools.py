@@ -34,7 +34,7 @@ from build_tools import LINUX_CPU, LINUX_VULKAN, MACOS_METAL, download, load_pin
 TONE_HZ = 440
 TONE_S = 3.0
 SPEECH = "The meeting starts on Monday. We will discuss the budget and the new office."
-SPOKEN_WORDS = ("meeting", "monday", "budget", "office", "elephant")
+SPOKEN_WORDS = ("meeting", "monday", "budget", "office")
 VIDEO = ("-f", "lavfi", "-i", f"testsrc=size=320x240:rate=25:duration={TONE_S}")
 FORMATS: dict[str, tuple[str, ...]] = {
     "m4a": ("-c:a", "aac"),
