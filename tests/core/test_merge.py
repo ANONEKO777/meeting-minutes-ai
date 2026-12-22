@@ -69,8 +69,7 @@ def test_one_speaker_goes_on_in_one_utterance_until_a_pause() -> None:
 def test_a_long_speech_is_cut_at_a_sentence_end() -> None:
     segments = [heard(i * 3000, i * 3000 + 2900, f"第{i}句。") for i in range(8)]
     made = merge(segments, [turn(0, 24_000, "A")])
-    assert len(made.utterances) == 2
-    assert all(u.text.endswith("。") for u in made.utterances)
+    assert [text for _, text in said(made)] == [f"第{i}句。第{i + 1}句。" for i in range(0, 8, 2)]
 
 
 def test_both_tracks_at_once_keep_their_own_speaker() -> None:

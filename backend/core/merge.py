@@ -42,7 +42,7 @@ NEAR_MS = 500
 """How far outside every turn speech may be and still belong to the nearest one."""
 INTERJECTION_SHARE = 0.8
 JOIN_GAP_MS = 1000
-SETTLED_MS = 10_000
+SETTLED_MS = 5_000
 """An utterance this long ends at its next sentence end."""
 LONGEST_MS = 30_000
 SAME_STRETCH = 0.5

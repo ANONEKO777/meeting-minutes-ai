@@ -69,9 +69,14 @@ impl Capture for StandIn {
                     track.write_all(step)?;
                 }
                 ms += STEP_MS;
+                let level = step
+                    .chunks_exact(2)
+                    .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs())
+                    .max()
+                    .map_or(0.0, |peak| f32::from(peak) / 32768.0);
                 tell(News::Levels(Levels {
-                    mic: 0.0,
-                    system: 0.0,
+                    mic: level,
+                    system: level,
                 }));
             }
             state(&folder, "stopped")?;

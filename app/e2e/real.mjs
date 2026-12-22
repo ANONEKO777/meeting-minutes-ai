@@ -115,9 +115,8 @@ async function drive() {
   await shot("recording");
   for (const text of await finals.allTextContents()) console.log(`          ${text}`);
   await page.reload();
-  await page.getByTestId("new-recording").click();
   await page.getByTestId("rec-clock").waitFor();
-  await finals.first().waitFor();
+  await until("the captions to come back", async () => (await finals.count()) >= 3);
   step("the recording and its captions go on after a reload of the page");
   const before = statSync(recording).size;
   await until("the recording to go on", () => statSync(recording).size > before);
