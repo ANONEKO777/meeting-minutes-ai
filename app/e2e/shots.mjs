@@ -106,6 +106,26 @@ const SCREENS = {
     await s.open("meeting/m-week");
     await s.p.getByRole("tab", { name: "會議紀錄" }).click();
   },
+  "32-minutes-gaps": async (s, mock) => {
+    await mock.control({ stepMs: 100, gaps: [[600_000, 900_000], [1_500_000, 1_740_000]] });
+    await SCREENS["16-minutes"](s);
+    await s.id("more").click();
+    await menu(s, "重新整理會議紀錄").click();
+    await s.p.locator("#m-gaps").waitFor();
+  },
+  "33-minutes-deleted": async (s) => {
+    await SCREENS["16-minutes"](s);
+    for (const id of ["d1", "a2", "p0a"]) {
+      await s.id(`item-${id}`).hover();
+      await s.id(`item-${id}`).getByRole("button", { name: "刪除" }).click();
+    }
+    await s.p.getByText("刪除過的 3 項").click();
+    await s.p.locator(".deleted").evaluate((el) => el.scrollIntoView({ block: "end" }));
+  },
+  "34-mindmap-gap": async (s, mock) => {
+    await SCREENS["32-minutes-gaps"](s, mock);
+    await s.p.getByRole("tab", { name: "心智圖" }).click();
+  },
   "17-mindmap": async (s) => {
     await s.open("meeting/m-week");
     await s.p.getByRole("tab", { name: "心智圖" }).click();

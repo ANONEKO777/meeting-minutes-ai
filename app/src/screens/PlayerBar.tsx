@@ -10,7 +10,7 @@ import { IconButton, openMenu } from "../ui/kit";
 
 const JUMP_MS = 5000;
 
-const typing = (e: Event) => e.target instanceof HTMLElement && e.target.closest("input, textarea, select, button, a, dialog, [role=button], .menu") !== null;
+const typing = (e: Event) => e.target instanceof HTMLElement && e.target.closest("input, textarea, select, button, summary, a, dialog, [role=button], .menu") !== null;
 
 /** The playback bar. Its track shows who talks when, so a person can aim at a voice. */
 export function PlayerBar(props: { readonly transcript: Transcript | null; readonly minutes: Minutes | null; readonly onShow: () => void; readonly showing: boolean }) {

@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { ACTION_STATUSES, type ActionItem, type ActionStatus, type Minutes, type Note, type Transcript, type Utterance, readItemId } from "../api/types";
-import { type Place, addItem, editAction, editItem, editSummary, removeItem } from "../logic/edits";
+import { type Place, addItem, editAction, editItem, editSummary, removeItem, restoreItem } from "../logic/edits";
 import { clock, nameOf, speakerName } from "../logic/format";
 import { lineAt } from "../logic/lines";
 import { useApp } from "../state/app";
@@ -11,14 +11,30 @@ import type { Editing } from "./Meeting";
 
 const STATUS: Readonly<Record<ActionStatus, string>> = { open: "未完成", done: "已完成", cancelled: "取消" };
 
-export function MinutesTab({ minutes, transcript, editing, onSearch }: { readonly minutes: Minutes; readonly transcript: Transcript; readonly editing: Editing; readonly onSearch: (text: string) => void }) {
+interface Props {
+  readonly minutes: Minutes;
+  readonly transcript: Transcript;
+  readonly editing: Editing;
+  readonly onSearch: (text: string) => void;
+  /** Shows the transcript at that time. */
+  readonly onRead: (ms: number) => void;
+  readonly onRun: () => void;
+}
+
+export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onRun }: Props) {
   const { toast } = useApp();
   const byId = useMemo(() => new Map(transcript.utterances.map((u) => [u.id, u])), [transcript]);
   const { locked } = editing;
   const remove = (note: Note) => {
-    const before = minutes;
-    editing.minutes((m) => removeItem(m, note.id));
-    toast({ text: `已刪除「${note.text.slice(0, 16)}${note.text.length > 16 ? "…" : ""}」。`, tone: "note", action: { label: "復原", run: () => editing.minutes(() => before) } });
+    let before: Minutes | undefined;
+    let after: Minutes | undefined;
+    editing.minutes((m) => {
+      before = m;
+      return (after = removeItem(m, note.id));
+    });
+    // Whatever was changed after the delete stays.
+    const undo = () => editing.minutes((m) => (before && m === after ? before : restoreItem(m, note.id, transcript)));
+    toast({ text: `已刪除「${note.text.slice(0, 16)}${note.text.length > 16 ? "…" : ""}」。`, tone: "note", action: { label: "復原", run: undo } });
   };
   const row = (note: Note, more?: ReactNode, className?: string) => (
     <li key={note.id} className={cx("item", className)} data-testid={`item-${note.id}`}>
@@ -34,14 +50,42 @@ export function MinutesTab({ minutes, transcript, editing, onSearch }: { readonl
   );
   const adding = (place: Place, label: string) => <Add label={label} place={place} transcript={transcript} editing={editing} />;
 
-  const nothing = minutes.summary === "" && minutes.decisions.length + minutes.action_items.length + minutes.chapters.length + minutes.open_questions.length === 0;
+  const { gaps } = minutes;
+  const nothing = gaps.length === 0 && minutes.summary === "" && minutes.decisions.length + minutes.action_items.length + minutes.chapters.length + minutes.open_questions.length === 0;
   return (
     <div className="minutes">
       <article className="minutes-main">
-        {nothing && (
+        {nothing ? (
           <Empty title="這場會議沒有整理出重點">
             <p>可能是內容太短。可以自己在下面加入決議和待辦。</p>
           </Empty>
+        ) : (
+          <p className="hint draft-line">這是電腦上的模型寫的草稿，可能有錯。重要的決議和待辦，請按左邊的時間聽原話確認。</p>
+        )}
+        {gaps.length > 0 && (
+          <section id="m-gaps">
+            <h2>沒有整理成功的部分</h2>
+            <p className="hint">下面的紀錄可能漏掉這些時間談的事。可以直接看逐字稿，或重新整理一次，你改過的內容會留著。</p>
+            <ul>
+              {gaps.map((g) => (
+                <li key={g.start_ms} className="item">
+                  <span className="sources">
+                    <Jump ms={g.start_ms} label={`從 ${clock(g.start_ms)} 播放沒有整理成功的部分`} />
+                  </span>
+                  <div className="item-body">
+                    到 {clock(g.end_ms)}
+                    <button type="button" className="link" onClick={() => onRead(g.start_ms)} aria-label={`看 ${clock(g.start_ms)} 的逐字稿`}>
+                      看這一段逐字稿
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <Button look="quiet" className="add" disabled={locked} onClick={onRun}>
+              <RefreshCw size={15} />
+              重新整理會議紀錄
+            </Button>
+          </section>
         )}
         <section id="m-summary">
           <h2>摘要</h2>
@@ -77,6 +121,7 @@ export function MinutesTab({ minutes, transcript, editing, onSearch }: { readonl
             </section>
           ))}
         </section>
+        <Deleted minutes={minutes} transcript={transcript} editing={editing} />
       </article>
       <aside className="terms" aria-label="專有名詞">
         <h2>專有名詞</h2>
@@ -99,6 +144,44 @@ export function MinutesTab({ minutes, transcript, editing, onSearch }: { readonl
         )}
       </aside>
     </div>
+  );
+}
+
+/** What the next run leaves out, so that a person can see it and take it back. */
+function Deleted({ minutes, transcript, editing }: { readonly minutes: Minutes; readonly transcript: Transcript; readonly editing: Editing }) {
+  const byId = useMemo(() => new Map(transcript.utterances.map((u) => [u.id, u])), [transcript]);
+  const { removed } = minutes;
+  const groups: readonly (readonly [string, readonly Note[]])[] = [
+    ["決議", removed.decisions],
+    ["待辦", removed.action_items],
+    ["問題", removed.open_questions],
+    // Without a chapter there is no place to put one back.
+    ["重點", minutes.chapters.length > 0 ? removed.points : []],
+  ];
+  const count = groups.reduce((n, [, notes]) => n + notes.length, 0);
+  if (count === 0) return null;
+  return (
+    <details className="deleted">
+      <summary>刪除過的 {count} 項</summary>
+      <p className="hint">重新整理會議紀錄時，這些不會再寫進來。</p>
+      <ul>
+        {groups.flatMap(([kind, notes]) =>
+          notes.map((n) => (
+            <li key={n.id} className="item" data-testid={`deleted-${n.id}`}>
+              <Sources lines={n.evidence.flatMap((e) => byId.get(e) ?? [])} transcript={transcript} />
+              <div className="item-body">
+                <span className="quiet">{kind}　</span>
+                {n.text}
+              </div>
+              <Button look="quiet" disabled={editing.locked} onClick={() => editing.minutes((m) => restoreItem(m, n.id, transcript))} aria-label={`放回「${n.text}」`}>
+                <Undo2 size={15} />
+                放回
+              </Button>
+            </li>
+          )),
+        )}
+      </ul>
+    </details>
   );
 }
 

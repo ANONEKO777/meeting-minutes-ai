@@ -32,6 +32,21 @@ const caretTo = async (s, at) => {
   await s.p.keyboard.press("Home");
   for (let i = 0; i < at; i++) await s.p.keyboard.press("ArrowRight");
 };
+/** Writes the minutes again, from the menu, and waits for the end. */
+const runAgain = async (s, press) => {
+  await press();
+  await s.p.locator(".rerun").waitFor();
+  await s.p.locator(".rerun").waitFor({ state: "detached" });
+};
+const fromMenu = (s) => async () => {
+  await s.id("more").click();
+  await s.p.getByRole("menuitem", { name: "重新整理會議紀錄" }).click();
+};
+const remove = async (s, id) => {
+  await s.id(`item-${id}`).hover();
+  await s.id(`item-${id}`).getByRole("button", { name: "刪除" }).click();
+  await s.id(`item-${id}`).waitFor({ state: "detached" });
+};
 const playing = (s) => s.p.getByRole("button", { name: "暫停（空白鍵）" }).waitFor();
 
 const LANES = {
@@ -497,6 +512,89 @@ const LANES = {
 
     await s.p.getByRole("complementary", { name: "專有名詞" }).getByRole("button", { name: /API/ }).click();
     await until("the term is searched", async () => (await s.id("search").inputValue()) === "API");
+  },
+  "minutes: what was deleted stays away after another run, and can be put back": async (s, mock) => {
+    await mock.control({ stepMs: 300 });
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    for (const id of ["d1", "a2", "q1", "p0a"]) await remove(s, id);
+    await runAgain(s, fromMenu(s));
+    await s.id("item-d2").waitFor();
+    for (const id of ["d1", "a2", "q1", "p0a"]) assert.equal(await s.id(`item-${id}`).count(), 0, `${id} is still gone`);
+    await s.p.reload();
+    await tab(s, "會議紀錄");
+    await s.p.getByText("刪除過的 4 項").focus();
+    await s.p.keyboard.press(" ");
+    await s.id("deleted-d1").getByRole("button", { name: /聽原話/ }).click();
+    await playing(s);
+    await s.id("deleted-d1").getByRole("button", { name: /^放回/ }).click();
+    await s.id("deleted-p0a").getByRole("button", { name: /^放回/ }).click();
+    await s.p.getByText("刪除過的 2 項").waitFor();
+    await until("both are back in the order they were said, as the model's", async () => {
+      const { decisions, chapters } = (await mock.record("m-week")).minutes;
+      return decisions.map((d) => d.id + d.origin).join() === "d2model,d1model,d3model" && chapters[0].points[0].id === "p0a";
+    });
+    await runAgain(s, fromMenu(s));
+    await s.id("item-d1").waitFor();
+  },
+  "minutes: undo takes a delete off the record and leaves later changes": async (s, mock) => {
+    await mock.control({ stepMs: 200 });
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    const saved = async () => (await mock.record("m-week")).minutes;
+    const before = await saved();
+    await remove(s, "d2");
+    await until("it is on the record", async () => (await saved()).removed.decisions.length === 1);
+    await s.button("復原").click();
+    await until("all is as before", async () => JSON.stringify(await saved()) === JSON.stringify(before));
+    await remove(s, "d3");
+    await s.id("item-a1").getByLabel("狀態").selectOption("done");
+    await s.button("復原").click();
+    await s.id("item-d3").waitFor();
+    await until("the later change stays", async () => {
+      const { decisions, action_items, removed } = await saved();
+      return decisions.map((d) => d.id).join() === "d1,d2,d3" && action_items[0].status === "done" && removed.decisions.length === 0;
+    });
+    assert.equal(await s.p.getByText(/^刪除過的/).count(), 0);
+    await runAgain(s, fromMenu(s));
+    await s.id("item-d3").waitFor();
+  },
+  "minutes: a part that failed leads to the transcript and to another run": async (s, mock) => {
+    await mock.control({ stepMs: 300, gaps: [[0, 90_000], [600_000, 900_000]] });
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    assert.equal(await s.p.getByRole("heading", { name: "沒有整理成功的部分" }).count(), 0);
+    await runAgain(s, fromMenu(s));
+    const { utterances } = (await mock.record("m-week")).transcript;
+    for (const [name, ms] of [["看 0:00 的逐字稿", 0], ["看 10:00 的逐字稿", 600_000]]) {
+      await tab(s, "逐字稿");
+      await s.id("search").fill("Kubernetes");
+      await tab(s, "會議紀錄");
+      await s.p.getByRole("button", { name }).click();
+      const i = utterances.findLastIndex((u) => u.start_ms <= ms);
+      await s.p.locator(`[data-line='${i}'][aria-current]`).waitFor();
+      await until("the line is in view", () => line(s, i).evaluate((el) => el.getBoundingClientRect().top > 100 && el.getBoundingClientRect().bottom < innerHeight - 68));
+      assert.equal(await s.p.getByRole("button", { name: "播放（空白鍵）" }).count(), 1, "reading makes no sound");
+    }
+    await tab(s, "心智圖");
+    await s.id("node-gap-600000").waitFor();
+    await tab(s, "會議紀錄");
+    await s.p.getByRole("button", { name: "從 10:00 播放沒有整理成功的部分" }).click();
+    await playing(s);
+    await mock.control({ gaps: [] });
+    await runAgain(s, () => s.p.locator("#m-gaps").getByRole("button", { name: "重新整理會議紀錄" }).click());
+    await s.p.locator("#m-gaps").waitFor({ state: "detached" });
+  },
+  "minutes: they are called a draft, and one press plays the source of any item": async (s) => {
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    assert.equal(await s.p.getByText("這是電腦上的模型寫的草稿，可能有錯").count(), 1);
+    const items = s.p.locator(".minutes-main .item");
+    assert.ok((await items.count()) > 15);
+    for (const item of await items.all()) assert.ok((await item.getByRole("button", { name: /聽原話/ }).count()) > 0);
+    await s.id("item-a3").getByRole("button", { name: /聽原話/ }).click();
+    await playing(s);
+    await until("it plays that place", async () => Math.abs((await seconds(s)) - 0.76 * 45 * 60) < 6);
   },
   "mind map: jump, points, SVG and PNG": async (s, mock) => {
     await s.open("meeting/m-week");
