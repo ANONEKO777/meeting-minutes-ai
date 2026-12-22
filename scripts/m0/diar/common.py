@@ -223,6 +223,44 @@ def score_der(
     return Der(total * step, missed * step, false_alarm * step, confusion * step), mapping
 
 
+def turn_corrections(
+    ref: Sequence[Turn], hyp: Sequence[Turn], mapping: Mapping[str, str], duration: int
+) -> tuple[int, int, int]:
+    """Lines a transcript would show, lines to reassign, and lines to split.
+
+    A line is one speaker's turns with pauses under 1 s. A moment is wrong when somebody talks in
+    the reference and the line's speaker does not. Edges of 250 ms are forgiven. A line is
+    reassigned when more than half of its speech is wrong, and split when it is right but holds 1 s
+    or more of somebody else.
+    """
+    names = sorted({t.speaker for t in ref})
+    loose = [Turn(max(0, t.start - 250), t.end + 250, t.speaker) for t in ref]
+    frames = max(duration, *(t.end for t in ref), *(t.end for t in hyp), 0) // 10 + 30
+    talking: NDArray[np.bool_] = np.any(_grid(ref, names, frames, 10), axis=0)
+    near = _grid(loose, names, frames, 10)
+    lines: dict[str, list[Turn]] = defaultdict(list)
+    for turn in sorted(hyp, key=lambda t: t.start):
+        row = lines[turn.speaker]
+        if row and turn.start - row[-1].end < 1000:
+            row[-1] = Turn(row[-1].start, max(row[-1].end, turn.end), turn.speaker)
+        else:
+            row.append(turn)
+    total = reassign = split = 0
+    for line in (line for row in lines.values() for line in row if line.end - line.start >= 300):
+        part = slice(line.start // 10, line.end // 10)
+        speech = talking[part]
+        name = mapping.get(line.speaker)
+        right = near[names.index(name), part] if name else np.zeros_like(speech)
+        wrong = speech & ~right
+        total += 1
+        if 2 * wrong.sum() > speech.sum():
+            reassign += 1
+        else:
+            edges = np.flatnonzero(np.diff(np.pad(wrong.astype(np.int8), 1))).reshape(-1, 2)
+            split += bool(len(edges) and (edges[:, 1] - edges[:, 0]).max() >= 100)
+    return total, reassign, split
+
+
 def edit_distance(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> int:
     """Levenshtein distance, one numpy row at a time."""
     if not ref or not hyp:

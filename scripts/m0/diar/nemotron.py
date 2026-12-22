@@ -137,11 +137,9 @@ def speaker_probabilities(
         size = (frames - 1) * HOP + FFT
         stop = min(offset + available, start + size)
         first = max(0, start)
-        previous = (
-            np.concatenate([[np.float32(0)], audio])[first:stop]
-            if first == 0
-            else (audio[first - 1 : stop - 1])
-        )
+        previous = audio[max(0, first - 1) : stop - 1]
+        if first == 0:
+            previous = np.concatenate([np.zeros(1, dtype=np.float32), previous])
         window = np.zeros(size, dtype=np.float32)
         window[first - start : stop - start] = audio[first:stop] - np.float32(0.97) * previous
         logits, embeds, silence = run(window, valid, cache.context)

@@ -2,9 +2,9 @@
 
 python scripts/model_slot.py --need-gb 3 -- <python> infer.py nemotron|segment|<embedding> CORPUS...
 
-Results go to `<work>/diar/runs/<engine>/<corpus>/<id>.npz` with the seconds each took. Finished
-meetings are skipped. After `--budget-s` no new meeting starts, so others get the model slot, and
-the exit code is 3.
+Results go to `<work>/diar/runs/<engine>/<corpus>/<id>.npz` with the seconds and the peak memory of
+the process. Finished meetings are skipped. One run does `--limit` meetings, so others get the model
+slot, and exits with 3 when more are left. `infer_all.sh` repeats it.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import psutil
 from common import RUNS, Audio, load_meetings, read_wav
 
 
@@ -26,11 +27,11 @@ def main() -> int:
     parser.add_argument("engine")
     parser.add_argument("corpora", nargs="+")
     parser.add_argument("--threads", type=int, default=4)
-    parser.add_argument("--budget-s", type=float, default=600)
+    parser.add_argument("--limit", type=int, default=1)
     parser.add_argument("--only", nargs="*", help="meeting ids")
     options = parser.parse_args()
     engine: str = options.engine
-    began = time.monotonic()
+    done = 0
 
     session = None
     for corpus in options.corpora:
@@ -38,8 +39,7 @@ def main() -> int:
             target = result_path(engine, corpus, meeting.id)
             if target.exists() or (options.only and meeting.id not in options.only):
                 continue
-            if time.monotonic() - began > options.budget_s:
-                print("budget used", flush=True)
+            if done == options.limit:
                 return 3
             audio: Audio = read_wav(meeting.wav)
             started = time.perf_counter()
@@ -67,12 +67,26 @@ def main() -> int:
                     "vectors": voices.vectors,
                 }
             seconds = time.perf_counter() - started
+            peak = psutil.Process().memory_info().peak_wset
+            done += 1
             target.parent.mkdir(parents=True, exist_ok=True)
             partial = target.with_suffix(".partial.npz")
-            np.savez_compressed(partial, allow_pickle=False, seconds=np.array(seconds), **arrays)
+            np.savez_compressed(
+                partial,
+                allow_pickle=False,
+                seconds=np.array(seconds),
+                peak=np.array(peak),
+                **arrays,
+            )
             partial.replace(target)
             rtf = seconds * 16000 / len(audio)
-            print(engine, corpus, meeting.id, f"{seconds:.1f}s RTF {rtf:.4f}", flush=True)
+            print(
+                engine,
+                corpus,
+                meeting.id,
+                f"{seconds:.1f}s RTF {rtf:.4f} peak {peak / 2**20:.0f} MB",
+                flush=True,
+            )
     return 0
 
 

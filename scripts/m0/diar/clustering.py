@@ -60,7 +60,7 @@ class Voices:
     vectors: NDArray[np.float32]
 
 
-def segment(audio: Audio, *, shift: int = SAMPLE_RATE, threads: int = 4, batch: int = 16) -> Local:
+def segment(audio: Audio, *, shift: int = SAMPLE_RATE, threads: int = 4, batch: int = 4) -> Local:
     session = open_model(SEGMENTATION, threads)
     count = max(0, -(-(len(audio) - WINDOW) // shift)) + 1
     padded = np.pad(audio, (0, (count - 1) * shift + WINDOW - len(audio)))

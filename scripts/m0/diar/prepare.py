@@ -1,6 +1,6 @@
 """Turn the two corpora into 16 kHz mono recordings with one reference format.
 
-python prepare.py aishell4 | alimeeting | joined
+python prepare.py aishell4 | alimeeting | joined | cut
 
 Writes `<work>/diar/meetings/<corpus>/<id>.wav` and `.json`:
 
@@ -13,6 +13,8 @@ Writes `<work>/diar/meetings/<corpus>/<id>.wav` and `.json`:
   microphone track, kept as `ali-mic` and `ali-mic-gated`.
 - `joined`: recordings over an hour. One six-person meeting played two and three times, so every
   voice has to be known again, and a four-person and a two-person headset mix after each other.
+- `aishell4-cut`: 8 minutes of two meetings from each of the five rooms, for the voice models that
+  are too slow to run on whole meetings. The first stretch where the most people say 10 s or more.
 """
 
 from __future__ import annotations
@@ -127,12 +129,36 @@ def joined() -> None:
     join("headset-4-then-2", [near["R8003_M8001"], near["R8009_M8018"]])
 
 
+def cut(length: int = 480_000) -> None:
+    def talkers(meeting: Meeting, start: int) -> int:
+        spoken: dict[str, int] = {}
+        for s in meeting.said:
+            inside = min(s.end, start + length) - max(s.start, start)
+            spoken[s.speaker] = spoken.get(s.speaker, 0) + max(0, inside)
+        return sum(ms >= 10_000 for ms in spoken.values())
+
+    rooms: dict[str, list[Meeting]] = {}
+    for meeting in load_meetings("aishell4"):
+        rooms.setdefault(meeting.id[:6], []).append(meeting)
+    for meeting in (m for room in rooms.values() for m in room[:2]):
+        starts = range(0, meeting.duration - length, 60_000)
+        start = max(starts, key=lambda at: talkers(meeting, at))
+        end = start + length
+        said = [
+            Said(max(s.start, start) - start, min(s.end, end) - start, s.speaker, s.text)
+            for s in meeting.said
+            if s.start < end and s.end > start
+        ]
+        audio = read_wav(meeting.wav)[start * 16 : end * 16]
+        save("aishell4-cut", meeting.id, audio, said)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("corpus", choices=("aishell4", "alimeeting", "joined"))
+    parser.add_argument("corpus", choices=("aishell4", "alimeeting", "joined", "cut"))
     corpus = parser.parse_args().corpus
-    if corpus == "joined":
-        joined()
+    if corpus in ("joined", "cut"):
+        (joined if corpus == "joined" else cut)()
         return
     root = WORK / "data" / corpus
     if not (root / "DONE").exists():

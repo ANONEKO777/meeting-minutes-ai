@@ -13,7 +13,17 @@ from functools import cache
 from typing import Any
 
 import numpy as np
-from common import RUNS, SAMPLE_RATE, WORK, Der, Meeting, Turn, load_meetings, score_der
+from common import (
+    RUNS,
+    SAMPLE_RATE,
+    WORK,
+    Der,
+    Meeting,
+    Turn,
+    load_meetings,
+    score_der,
+    turn_corrections,
+)
 from infer import result_path
 
 TUNE_GROUPS = ("S_R003", "M_R003")
@@ -118,6 +128,15 @@ def table(engine: str, corpora: Sequence[str]) -> dict[str, Any]:
                     f"{name:16} n={len(meetings):2} {key:28}",
                     *(f"{v:5.1f}" for v in row[key].values()),
                 )
+            work: list[tuple[int, int, int]] = []
+            for meeting in meetings:
+                turns = run(meeting, len(meeting.speakers) if given else None, settings)
+                _, names = score_der(meeting.turns, turns, meeting.duration, collar=0, overlap=True)
+                work.append(turn_corrections(meeting.turns, turns, names, meeting.duration))
+            hours = sum(m.duration for m in meetings) / 3_600_000
+            lines, reassign, split = (round(sum(part) / hours) for part in zip(*work, strict=True))
+            row["per_hour"] = {"lines": lines, "reassign": reassign, "split": split}
+            print(f"{name:16} per hour: {row['per_hour']}")
             tally = Counter(row["counts"])
             print(f"{name:16} (true, found): {dict(sorted(tally.items()))}")
             result[f"{name} {label}"] = {"settings": settings, **row}
