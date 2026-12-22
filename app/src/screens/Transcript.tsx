@@ -47,8 +47,10 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
 
   const show = useCallback((i: number, block: ScrollLogicalPosition = "center") => document.getElementById(rowId(i))?.scrollIntoView({ block }), []);
 
+  /** The line under the first press of a click. A double click is about that line only, so it must stay where it is, and a line that moves under the second press is not meant. */
+  const pressed = useRef(-1);
   useEffect(() => {
-    if (visible && current >= 0 && follow && writing < 0) show(current, "center");
+    if (visible && current >= 0 && follow && writing < 0) show(current, current === pressed.current ? "nearest" : "center");
     // Following starts again with the next line, not when editing ends.
   }, [current, follow, show, visible]);
   useEffect(() => setFollow(true), [jumps]);
@@ -118,7 +120,8 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     const at = rowOf(e.target);
     if (!at || !(e.target instanceof Element)) return;
     const button = e.target.closest<HTMLElement>("[data-do]");
-    if (!button) return;
+    if (e.detail === 1) pressed.current = button ? at.i : -1;
+    if (!button || (e.detail > 1 && pressed.current !== at.i)) return;
     setActive(at.i);
     switch (button.dataset["do"]) {
       case "play":
@@ -135,7 +138,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
   };
   const onDoubleClick = (e: MouseEvent) => {
     const at = rowOf(e.target);
-    if (at && !editing.locked && e.target instanceof Element && e.target.closest(".said")) setWriting(at.i);
+    if (at && at.i === pressed.current && !editing.locked && e.target instanceof Element && e.target.closest(".said")) setWriting(at.i);
   };
   const focusRow = (i: number) => {
     const to = Math.min(lines.length - 1, Math.max(0, i));
