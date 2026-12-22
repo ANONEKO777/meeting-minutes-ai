@@ -13,6 +13,7 @@ from backend.core.errors import AppError
 from backend.core.ports import Cancelled
 from backend.llm.client import LlamaClient, LlmError, ReplyError
 from backend.llm.server import LlamaServer, LlamaSetup
+from tests.processes import runs
 
 PROGRAM = Path(__file__).with_name("fake_llama.py")
 ROOT = Path(__file__).parents[2]
@@ -44,13 +45,6 @@ def until(holds: Callable[[], bool], seconds: float = 10.0) -> bool:
 def events(folder: Path) -> str:
     path = folder / "events"
     return path.read_text("utf-8") if path.exists() else ""
-
-
-def runs(pid: int) -> bool:
-    if sys.platform == "win32":
-        listed = subprocess.check_output(["tasklist", "/FI", f"PID eq {pid}", "/NH"])
-        return str(pid).encode() in listed
-    return subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode == 0
 
 
 def server_pid(folder: Path) -> int:

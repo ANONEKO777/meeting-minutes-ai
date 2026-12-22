@@ -15,6 +15,7 @@ import pytest
 from backend.core.errors import AppError
 from backend.live.server import TRANSCRIBE_PATH, EngineLost, SpeechServer
 from tests.live.sounds import speech
+from tests.processes import runs
 
 FAKE = Path(__file__).with_name("fake_server.py")
 # The python.exe of a virtual environment on Windows is a launcher with another process id.
@@ -34,13 +35,6 @@ def server(tmp_path: Path) -> Iterator[SpeechServer]:
     server.start()
     yield server
     server.close()
-
-
-def runs(pid: int) -> bool:
-    if sys.platform == "win32":
-        ask = ["tasklist", "/FI", f"PID eq {pid}", "/NH"]
-        return str(pid) in subprocess.run(ask, capture_output=True, text=True).stdout
-    return Path(f"/proc/{pid}").exists()
 
 
 def test_it_answers_and_is_gone_after_close_with_the_audio_it_kept(server: SpeechServer) -> None:
