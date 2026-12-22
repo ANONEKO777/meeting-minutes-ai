@@ -26,15 +26,17 @@
 mod align;
 mod error;
 mod files;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod mono;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 mod platform;
 mod recorder;
 mod resample;
 mod session;
 mod supervise;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod unsupported;
 #[cfg(windows)]
 mod windows;
@@ -46,8 +48,10 @@ use serde::Serialize;
 pub use error::CaptureError;
 pub use session::{Config, Event, Levels, Session, Summary, SystemSource};
 
+#[cfg(target_os = "linux")]
+use linux::Current;
 use platform::Platform;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use unsupported::Current;
 #[cfg(windows)]
 use windows::Current;

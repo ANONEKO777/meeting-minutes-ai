@@ -37,3 +37,7 @@ windows-core = "0.62"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62", features = ["Win32_System_ProcessStatus"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The PulseAudio protocol in Rust. It links no library of the system.
+pulseaudio = "0.3.2"
