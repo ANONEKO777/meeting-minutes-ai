@@ -1,0 +1,303 @@
+"""Read one block with the model and keep only what the block supports."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from backend.core.model import SpeakerId, Utterance, UtteranceId
+from backend.llm.client import Chat, Message, ReplyError, ask
+from backend.minutes.blocks import NOBODY, Block, Names
+from backend.minutes.wording import pairs, tidy
+
+log = logging.getLogger(__name__)
+
+R = TypeVar("R")
+
+NOTES_TOKENS = 1800
+MATTERS_TOKENS = 2200
+_AGREED = "拍板"
+_TAKEN = ("本人答應", "主持人指派")
+_TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
+_LONGEST_TERM = 24
+
+
+@dataclass(frozen=True, slots=True)
+class Found:
+    """A checked item: every line in `evidence` was in the block, in the order of the meeting."""
+
+    text: str
+    evidence: tuple[UtteranceId, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FoundTask(Found):
+    owner: SpeakerId | None
+    owner_text: str | None
+    due: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Topic:
+    title: str
+    points: tuple[Found, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Notes:
+    """What a block talks about."""
+
+    topics: tuple[Topic, ...]
+    questions: tuple[Found, ...]
+    terms: tuple[tuple[str, str], ...]
+    """The words and their kind."""
+
+
+@dataclass(frozen=True, slots=True)
+class Matters:
+    """What a block settles."""
+
+    decisions: tuple[Found, ...]
+    tasks: tuple[FoundTask, ...]
+    withdrawn: tuple[Found, ...]
+    """What this block takes back of something settled before."""
+
+
+_SYSTEM = """你是細心的會議紀錄員，使用台灣的繁體中文和台灣用語。
+你會拿到一段會議逐字稿，每一行是「[行號] 說話者：內容」，最後是你的任務。
+只能寫逐字稿裡真的說過的事，不能推測，不能補充。
+逐字稿可能有辨識錯誤的字，請依上下文理解。
+每一項都要在 evidence 列出支持它的行號，選最關鍵的 1 到 5 行。
+沒有的項目就給空的清單，不要硬湊。"""
+
+_NOTES_TASK = """任務：整理這一段談了什麼。
+
+topics：依時間順序列出主題，每個主題有 12 個字以內的標題，和 1 到 4 個重點。
+重點直接寫內容，要有具體的事實、數字和理由，把來回的問答合成一句。
+不要寫成「某某詢問」「某某表示」。寒暄和玩笑不要寫。
+
+open_questions：談到了，但到這一段結束都沒有答案的事，例如「再想想」「下次再談」「問過才決定」。
+已經有結論的不要寫，已經有人回答的問題也不要寫。
+
+terms：專有名詞，例如人名、公司、產品、技術名詞，照抄逐字稿的寫法。一般的詞不要寫。"""
+
+_MATTERS_TASK = """任務：找出這一段的決議和待辦。
+
+decisions：大家對「怎麼做」的結論，例如選哪一個、日期、金額、做或不做。
+派工作給某人不是決議，要寫在 action_items。一項只寫一件事。
+先在 outcome 寫這件事最後的結果是什麼、是誰拍板的，再選 status：
+- 「拍板」：有人做了結論，後面也沒有改掉。
+- 「還沒決定」：只是提議，或說之後再決定。
+- 「被否決」：提出後被拒絕。
+- 「後來改掉」：先說好，後面又改了。改成的新結論要另外寫一項「拍板」。
+text 用一句話寫最後的結論，讓沒參加的人看得懂，包含對象、數字和日期。
+
+action_items：會後要有人去做的事。一個人做一件事就是一項，一段裡常常有好幾項，不要漏掉。
+先在 outcome 寫被點名的人怎麼回答、最後是誰要做，再選 status：
+- 「本人答應」：負責的人自己說要做，或被點名後說好。
+- 「主持人指派」：指派給某人，那個人沒有拒絕，或不在場。
+- 「推掉」：被問的人說沒辦法、沒空。如果改由別人做，別人要另外寫一項。
+- 「開玩笑」：說笑、誇張、不可能真的去做的事。
+- 「沒人接」：沒有人答應。
+owner 寫真正要去做這件事的人的名字，不能寫「我」或「你」。
+請不在場的人做，owner 就是那個不在場的人，不是去轉告的人。沒有人就寫 null。
+due 照抄逐字稿裡說的期限，例如「下週三」，一個字都不能改，也不能換算成日期。沒有說就寫 null。
+text 用一句話寫要做什麼，不用寫人名和期限。
+
+withdrawn：這一段明白取消了「更早之前」決定或指派的事，寫出被取消的是什麼。沒有就留空。"""
+
+
+def _object(**fields: Any) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": fields,
+        "required": list(fields),
+        "additionalProperties": False,
+    }
+
+
+def _rows(most: int, **fields: Any) -> dict[str, Any]:
+    return {"type": "array", "maxItems": most, "items": _object(**fields)}
+
+
+_TEXT = {"type": "string"}
+_MAYBE = {"type": ["string", "null"]}
+
+
+def _evidence(count: int) -> dict[str, Any]:
+    number = {"type": "integer", "minimum": 1, "maximum": count}
+    return {"type": "array", "items": number, "minItems": 1, "maxItems": 6}
+
+
+def _notes_schema(count: int) -> dict[str, Any]:
+    evidence = _evidence(count)
+    return _object(
+        topics=_rows(8, title=_TEXT, points=_rows(5, evidence=evidence, text=_TEXT)),
+        open_questions=_rows(8, evidence=evidence, text=_TEXT),
+        terms=_rows(15, text=_TEXT, kind={"enum": list(_TERM_KINDS)}),
+    )
+
+
+def _matters_schema(count: int) -> dict[str, Any]:
+    evidence = _evidence(count)
+    decided = {"enum": [_AGREED, "還沒決定", "被否決", "後來改掉"]}
+    taken = {"enum": [*_TAKEN, "推掉", "開玩笑", "沒人接"]}
+    return _object(
+        decisions=_rows(15, evidence=evidence, outcome=_TEXT, status=decided, text=_TEXT),
+        action_items=_rows(
+            15, evidence=evidence, outcome=_TEXT, status=taken, owner=_MAYBE, due=_MAYBE, text=_TEXT
+        ),
+        withdrawn=_rows(5, evidence=evidence, text=_TEXT),
+    )
+
+
+def _messages(block: Block, names: Names, task: str) -> tuple[Message, ...]:
+    """The task comes last, so the server reads the lines once for both tasks."""
+    rows = [f"[{at}] {names.said(line)}" for at, line in enumerate(block.shown, 1)]
+    split = len(block.before)
+    parts: list[str] = []
+    if split:
+        parts += ["前一段的結尾，已經整理過，只用來理解上下文：", *rows[:split], ""]
+    parts += ["要整理的逐字稿：", *rows[split:], "", task]
+    return (
+        Message(role="system", content=_SYSTEM),
+        Message(role="user", content="\n".join(parts)),
+    )
+
+
+class _Reader:
+    """Turns one reply into checked items. A reply of the wrong form is a `ReplyError`. An item the
+    block does not support is left out."""
+
+    def __init__(self, block: Block, names: Names) -> None:
+        self._shown = block.shown
+        self._new = {line.id for line in block.lines}
+        self._names = names
+        self._spoken = "\n".join(names.said(line) for line in block.shown)
+
+    def notes(self, reply: str) -> Notes:
+        def read(doc: dict[str, Any]) -> Notes:
+            topics = [
+                Topic(self._text(row["title"]), tuple(self._items(row["points"])))
+                for row in doc["topics"]
+            ]
+            return Notes(
+                tuple(topic for topic in topics if topic.title and topic.points),
+                tuple(self._items(doc["open_questions"])),
+                tuple(self._terms(doc["terms"])),
+            )
+
+        notes = _parsed(reply, read)
+        if not notes.topics:
+            raise ReplyError("topics 至少要有一個主題，重點的 evidence 要寫對行號")
+        return notes
+
+    def matters(self, reply: str) -> Matters:
+        def read(doc: dict[str, Any]) -> Matters:
+            return Matters(
+                tuple(self._items(r for r in doc["decisions"] if r["status"] == _AGREED)),
+                tuple(self._tasks(doc["action_items"])),
+                tuple(self._items(doc["withdrawn"])),
+            )
+
+        return _parsed(reply, read)
+
+    def _text(self, value: str) -> str:
+        return tidy(value, self._spoken)
+
+    def _items(self, rows: Any) -> list[Found]:
+        found: list[Found] = []
+        for row in rows:
+            text, lines = self._text(row["text"]), self._lines(row["evidence"])
+            if self._supported(text, lines):
+                found.append(Found(text, tuple(line.id for line in lines)))
+        return found
+
+    def _lines(self, numbers: Sequence[int]) -> list[Utterance]:
+        real = {n for n in numbers if type(n) is int and 1 <= n <= len(self._shown)}
+        return [self._shown[n - 1] for n in sorted(real)]
+
+    def _supported(self, text: str, lines: Sequence[Utterance]) -> bool:
+        """The previous block has already reported what only its own lines support. An item that
+        shares no word with its lines points at the wrong ones."""
+        said = "\n".join(self._names.said(line) for line in lines)
+        good = any(line.id in self._new for line in lines) and bool(pairs(text) & pairs(said))
+        if not good:
+            log.info("left out an item without support")
+        return good
+
+    def _tasks(self, rows: Any) -> list[FoundTask]:
+        found: list[FoundTask] = []
+        for row in rows:
+            text, lines = self._text(row["text"]), self._lines(row["evidence"])
+            if row["status"] not in _TAKEN or not self._supported(text, lines):
+                continue
+            owner, owner_text = self._owner(row["owner"], lines)
+            found.append(
+                FoundTask(
+                    text,
+                    tuple(line.id for line in lines),
+                    owner,
+                    owner_text,
+                    self._due(row["due"], lines),
+                )
+            )
+        return found
+
+    def _owner(
+        self, value: str | None, lines: Sequence[Utterance]
+    ) -> tuple[SpeakerId | None, str | None]:
+        name = self._text(value or "")
+        if name in ("", NOBODY, "null"):
+            return None, None
+        if name == "我":
+            speakers = {line.speaker_id for line in lines if "我" in line.text}
+            return (speakers.pop() if len(speakers) == 1 else None), None
+        if (speaker := self._names.find(name)) is not None:
+            return speaker, None
+        return None, name if name in self._spoken else None
+
+    def _due(self, value: str | None, lines: Sequence[Utterance]) -> str | None:
+        due = self._text(value or "")
+        return due if due and any(due in line.text for line in lines) else None
+
+    def _terms(self, rows: Any) -> list[tuple[str, str]]:
+        return [
+            (text, _TERM_KINDS[row["kind"]])
+            for row in rows
+            if 1 < len(text := " ".join(row["text"].split())) <= _LONGEST_TERM
+        ]
+
+
+def _parsed(reply: str, read: Callable[[dict[str, Any]], R]) -> R:
+    try:
+        return read(json.loads(reply))
+    except ValueError as exc:
+        raise ReplyError(f"不是完整的 JSON（{exc}）") from exc
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ReplyError(f"缺少欄位或型別不對（{exc!r}）") from exc
+
+
+def read_notes(chat: Chat, block: Block, names: Names) -> Notes:
+    """Raises `ReplyError` when no reply was usable."""
+    return ask(
+        chat,
+        _messages(block, names, _NOTES_TASK),
+        _Reader(block, names).notes,
+        schema=_notes_schema(len(block.shown)),
+        max_tokens=NOTES_TOKENS,
+    )
+
+
+def read_matters(chat: Chat, block: Block, names: Names) -> Matters:
+    """Raises `ReplyError` when no reply was usable."""
+    return ask(
+        chat,
+        _messages(block, names, _MATTERS_TASK),
+        _Reader(block, names).matters,
+        schema=_matters_schema(len(block.shown)),
+        max_tokens=MATTERS_TOKENS,
+    )
