@@ -26,12 +26,15 @@
 mod align;
 mod error;
 mod files;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod platform;
 mod recorder;
 mod resample;
 mod session;
 mod supervise;
+#[cfg(not(target_os = "macos"))]
 mod unsupported;
 
 use std::sync::Arc;
@@ -41,7 +44,10 @@ use serde::Serialize;
 pub use error::CaptureError;
 pub use session::{Config, Event, Levels, Session, Summary, SystemSource};
 
+#[cfg(target_os = "macos")]
+use macos::Current;
 use platform::Platform;
+#[cfg(not(target_os = "macos"))]
 use unsupported::Current;
 
 /// Samples per second of both tracks.
