@@ -202,9 +202,30 @@ def times(runs: Runs) -> Table:
     return table
 
 
+def whole_text(
+    heard: dict[str, list[Heard]], plain: dict[str, list[Heard]], shared: set[str], corpus: str
+) -> str:
+    """What a term list does to the whole text, for each kind of input."""
+    ours, theirs = score(heard, shared, [corpus]), score(plain, shared, [corpus])
+    return "；".join(
+        f"{KINDS[key]} {points(paired(blocks, theirs[key], 'all', by_meeting=False))}"
+        for key, blocks in ours.items()
+        if not key.endswith("-fillers")
+    )
+
+
 def term_hits(runs: Runs) -> Table:
     names = {"": "不給", "+own": "這場的（簡體）", "+own-tw": "這場的（繁體）", "+other": "別場的"}
-    table = head("輸入", "設定", "詞彙表", "說了幾次", "辨識正確", "多寫", "與不給相比，百分點")
+    table = head(
+        "輸入",
+        "設定",
+        "詞彙表",
+        "說了幾次",
+        "辨識正確",
+        "多寫",
+        "與不給相比，百分點",
+        "全文 CER 的變化，百分點（負數較好）",
+    )
     for corpus in ("synthetic", "alimeeting"):
         for config in ("whisper-served", "qwen", "tea"):
             plain = runs.get(f"{corpus}-{config}")
@@ -219,7 +240,18 @@ def term_hits(runs: Runs) -> Table:
                 said = sum(one.said.values())
                 got = sum(one.got.values()) / said
                 compared = points(gain(one, two)) if suffix else ""
-                table.append(row(corpus, config, label, said, f"{got:.1%}", one.extra, compared))
+                table.append(
+                    row(
+                        corpus,
+                        config,
+                        label,
+                        said,
+                        f"{got:.1%}",
+                        one.extra,
+                        compared,
+                        whole_text(heard, plain, shared, corpus) if suffix else "",
+                    )
+                )
     return table
 
 
