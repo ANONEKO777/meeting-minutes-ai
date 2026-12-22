@@ -59,13 +59,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: cargo test --locked --lib tap_test -- --ignored --test-threads=1 --nocapture
-      - name: Compare ways to make a tap
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          swiftc -O "$GITHUB_WORKSPACE/.mac-probe/probe2.swift" -o /tmp/probe2
-          /tmp/probe2
       - name: The check as a person would start it
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -89,7 +82,9 @@ jobs:
           answer Allow allow &
           sh examples/mac-check.sh 整台電腦
           granted
-          echo "== again, one program"; sh examples/mac-check.sh mac_player
+          echo "== again, one program"
+          "$CARGO_TARGET_DIR/debug/examples/mac_player" tone 440 10 > /dev/null &
+          sleep 1; sh examples/mac-check.sh mac_player
           echo "== after an update"
           APP="$CARGO_TARGET_DIR/錄音檢查.app"
           codesign -d -r- "$APP"; codesign -dvvv "$APP" 2>&1 | grep CDHash=

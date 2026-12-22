@@ -1,9 +1,10 @@
 //! Whether the person allowed recording, and asking when nobody did yet.
 //!
 //! Apple offers no public way to read or to ask for the permission for the computer's sound. Core
-//! Audio asks by itself, but then blocks for a minute, and after a refusal it delivers silence. The
-//! two functions of the private TCC framework that answer it are looked up at run time. Without
-//! them the state stays [`Access::PermissionNeeded`] and Core Audio asks.
+//! Audio asks by itself when a tap is opened, but every call to it then hangs for up to a minute
+//! until the person answers. So this asks first, through two functions of the private TCC framework
+//! that are looked up at run time. Without them the state stays [`Access::PermissionNeeded`] and
+//! Core Audio asks.
 
 use std::{
     ffi::CStr,

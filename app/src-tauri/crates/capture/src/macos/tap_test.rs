@@ -17,19 +17,21 @@ use std::{
 };
 
 use objc2_core_audio::{
-    kAudioDevicePropertyDeviceUID, kAudioHardwarePropertyDefaultInputDevice,
-    kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices,
-    kAudioObjectPropertyScopeGlobal,
+    AudioHardwareCreateAggregateDevice, AudioHardwareDestroyAggregateDevice,
+    kAudioAggregateDeviceNameKey, kAudioAggregateDeviceSubDeviceListKey,
+    kAudioAggregateDeviceUIDKey, kAudioDevicePropertyDeviceUID,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioSubDeviceUIDKey,
 };
+use objc2_core_foundation::{CFArray, CFString};
 
-use super::*;
+use super::{tap::dictionary, *};
 use crate::{
     Config, Event, SystemSource, Track,
     platform::{Health, Packet, Source, Timing},
 };
 
 const BURST_SECONDS: f64 = 1.5;
-const AMPLITUDE: f64 = 0.25;
 
 fn player() -> PathBuf {
     let program = std::env::current_exe().unwrap();
@@ -113,6 +115,10 @@ fn sounds(packets: impl IntoIterator<Item = Packet>) -> Vec<Sound> {
             }
         }
     }
+    for sound in &mut sounds {
+        let end = sound.samples.iter().rposition(|sample| sample.abs() > 0.02);
+        sound.samples.truncate(end.map_or(0, |end| end + 1));
+    }
     sounds
 }
 
@@ -129,7 +135,6 @@ fn expect(sounds: &[Sound], hertz: f64, heard: &[Time]) {
     for (sound, heard) in sounds.iter().zip(heard) {
         assert!((sound.seconds - BURST_SECONDS).abs() < 0.02);
         assert!(sound.start.seconds_since(*heard).abs() < 0.05);
-        assert!((sound.amplitude(hertz) - AMPLITUDE).abs() < 0.01);
     }
 }
 
@@ -210,8 +215,8 @@ fn one_app_is_heard_through_its_helpers_and_nothing_else() {
         .map(|sound| sound.amplitude(1000.0))
         .fold(0.0, f64::max);
     println!("app {app:.4}, the other program {outsider:.6}");
-    assert!(app > AMPLITUDE / 2.0);
-    assert!(outsider < 0.001);
+    assert!(app > 0.02);
+    assert!(outsider < app / 100.0);
 }
 
 /// A virtual device that plays into its own microphone. `brew install --cask blackhole-2ch
@@ -308,7 +313,7 @@ fn both_tracks_line_up_and_follow_the_default_devices() {
     assert_eq!((mic.len(), system.len()), (4, 4));
     for (mic, system) in mic.iter().zip(&system) {
         assert!(system.start.seconds_since(mic.start).abs() < 0.05);
-        assert!((system.amplitude(440.0) - AMPLITUDE).abs() < 0.01);
+        assert!((system.amplitude(440.0) / mic.amplitude(440.0) - 1.0).abs() < 0.05);
     }
 }
 
@@ -349,4 +354,60 @@ fn a_new_default_output_in_the_middle_of_a_sentence_costs_little() {
         .unwrap();
     println!("{} ms were silent", silent / 16);
     assert!(silent / 16 < 500);
+}
+
+/// A second name for a loopback device, which can be taken away like a headset.
+fn plug_in(uid: &str) -> u32 {
+    let part = dictionary(&[(kAudioSubDeviceUIDKey, &CFString::from_static_str(LOOPBACK))]);
+    let description = dictionary(&[
+        (kAudioAggregateDeviceNameKey, &CFString::from_str(uid)),
+        (kAudioAggregateDeviceUIDKey, &CFString::from_str(uid)),
+        (
+            kAudioAggregateDeviceSubDeviceListKey,
+            &CFArray::from_retained_objects(&[part]),
+        ),
+    ]);
+    let mut device = 0;
+    hal::check(unsafe {
+        AudioHardwareCreateAggregateDevice((*description).as_ref(), (&mut device).into())
+    })
+    .unwrap();
+    sleep(Duration::from_millis(500));
+    device
+}
+
+#[test]
+#[ignore = "needs a BlackHole device, and changes the default device"]
+fn a_headset_that_is_unplugged_is_replaced_by_the_default_devices() {
+    use_device(LOOPBACK);
+    let headset = plug_in("test-headset");
+    use_device("test-headset");
+    let folder = tempfile::tempdir().unwrap();
+    let session = crate::start(Config {
+        folder: folder.path().into(),
+        microphone: Some("test-headset".into()),
+        system: Some(SystemSource::Output {
+            id: DEFAULT_DEVICE.into(),
+        }),
+    })
+    .unwrap();
+    bursts(play(&player(), &["tone", "440", "1"]));
+    println!("{:?}", session.events());
+    hal::check(unsafe { AudioHardwareDestroyAggregateDevice(headset) }).unwrap();
+    sleep(Duration::from_secs(2));
+    println!("unplugged: {:?}", session.events());
+    use_device(LOOPBACK);
+    sleep(Duration::from_secs(2));
+    println!("the other device is the default: {:?}", session.events());
+    bursts(play(&player(), &["tone", "440", "1"]));
+    let headset = plug_in("test-headset");
+    sleep(Duration::from_secs(2));
+    println!("plugged in again: {:?}", session.events());
+    hal::check(unsafe { AudioHardwareDestroyAggregateDevice(headset) }).unwrap();
+    let summary = session.stop();
+    println!("{summary:?}");
+    assert!(summary.failure.is_none());
+    for track in [Track::Mic, Track::System] {
+        assert_eq!(sounds([read(folder.path(), track)]).len(), 2, "{track:?}");
+    }
 }

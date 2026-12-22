@@ -170,16 +170,16 @@ struct Tap {
 impl Tap {
     fn create(functions: &'static TapFunctions, tapped: &Tapped) -> Result<Self, CaptureError> {
         let description = CATapDescription::alloc();
-        // Stereo, because a mono tap averages over all channels of the output device. On one with
-        // 16 channels a call that plays on the front pair would be eight times too quiet.
+        // Core Audio averages over all channels of the output device, in stereo taps too. On an
+        // interface with 16 outputs a call on the front pair is therefore eight times quieter.
         let description = unsafe {
             match tapped {
-                Tapped::WholeComputer => CATapDescription::initStereoGlobalTapButExcludeProcesses(
+                Tapped::WholeComputer => CATapDescription::initMonoGlobalTapButExcludeProcesses(
                     description,
                     &NSArray::new(),
                 ),
                 Tapped::App { processes, .. } => {
-                    CATapDescription::initStereoMixdownOfProcesses(description, &numbers(processes))
+                    CATapDescription::initMonoMixdownOfProcesses(description, &numbers(processes))
                 }
             }
         };
@@ -270,7 +270,9 @@ impl Drop for AggregateDevice {
     }
 }
 
-fn dictionary(entries: &[(&CStr, &CFType)]) -> CFRetained<CFDictionary<CFString, CFType>> {
+pub(super) fn dictionary(
+    entries: &[(&CStr, &CFType)],
+) -> CFRetained<CFDictionary<CFString, CFType>> {
     let keys: Vec<_> = entries
         .iter()
         .map(|(key, _)| CFString::from_str(key.to_str().expect("Core Audio's keys are ASCII")))

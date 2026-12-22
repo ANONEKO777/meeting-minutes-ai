@@ -13,6 +13,8 @@ use capture::{Access, Config, Event, SystemSource, Track};
 const SECONDS: u64 = 20;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    // `open -W` in mac-check.sh complains about an app that ends before it looks.
+    sleep(Duration::from_secs(1));
     let wanted = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     let sources = capture::list_sources()?;
     println!("麥克風權限：{}", access(sources.microphone_access));
