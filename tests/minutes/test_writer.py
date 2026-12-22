@@ -301,6 +301,20 @@ def test_what_the_person_wrote_stays_and_is_not_repeated() -> None:
     assert len(set(ids)) == 2
 
 
+@pytest.mark.parametrize(
+    ("line", "texts"),
+    [(3, ["伺服器用台南那台"]), (1, ["伺服器用台南那台", "伺服器用新竹那台"])],
+    ids=["the person put this line right", "said elsewhere in the meeting"],
+)
+def test_a_correction_by_hand_is_not_undone(line: int, texts: list[str]) -> None:
+    by_hand = Note(ItemId("i6"), "伺服器用台南那台", (UtteranceId(f"u{line}"),), Origin.USER)
+    model = FakeModel(
+        [matters([decision("伺服器用新竹那台", 3)])],
+        relation=lambda earlier, later: "後者改掉前者",
+    )
+    assert [d.text for d in write(PLAN, model, kept(decisions=(by_hand,))).decisions] == texts
+
+
 def test_items_the_model_wrote_last_time_are_not_kept() -> None:
     old = Note(ItemId("i5"), "舊的決議", (UtteranceId("u1"),), Origin.MODEL)
     by_hand = Note(ItemId("i6"), "午餐由公司出錢", (), Origin.USER)

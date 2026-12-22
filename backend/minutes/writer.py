@@ -144,6 +144,40 @@ def _read_all(
     return reading
 
 
+@dataclass(frozen=True, slots=True)
+class _ByHand:
+    """What the person wrote in the last minutes. `points` come with the chapter they were in, and
+    `summary` is None when the model wrote it."""
+
+    decisions: tuple[Note, ...] = ()
+    action_items: tuple[ActionItem, ...] = ()
+    open_questions: tuple[Note, ...] = ()
+    points: tuple[tuple[Chapter, Note], ...] = ()
+    summary: str | None = None
+
+    @classmethod
+    def of(cls, keep: Minutes | None) -> _ByHand:
+        if keep is None:
+            return cls()
+        return cls(
+            tuple(item for item in keep.decisions if item.origin is Origin.USER),
+            tuple(item for item in keep.action_items if item.origin is Origin.USER),
+            tuple(item for item in keep.open_questions if item.origin is Origin.USER),
+            tuple(
+                (chapter, point)
+                for chapter in keep.chapters
+                for point in chapter.points
+                if point.origin is Origin.USER
+            ),
+            keep.summary if keep.summary_origin is Origin.USER else None,
+        )
+
+    def fresh_ids(self) -> Iterator[ItemId]:
+        items = (*self.decisions, *self.action_items, *self.open_questions)
+        taken = {item.id for item in items} | {point.id for _, point in self.points}
+        return (each for n in itertools.count(1) if (each := ItemId(f"i{n}")) not in taken)
+
+
 class _Assembly:
     """Makes one `Minutes` of what the blocks gave and what the person has written."""
 
@@ -159,77 +193,54 @@ class _Assembly:
         self._judge = Judge(chat, self._timeline)
 
     def minutes(self, reading: _Reading) -> Minutes:
-        timeline, judge, keep = self._timeline, self._judge, self._keep
-        withdrawn = [item for each in reading.matters for item in each.withdrawn]
-        found_tasks = [item for each in reading.matters for item in each.tasks]
-        found_decisions = [item for each in reading.matters for item in each.decisions]
-        decided = settle_decisions(
-            [item for item in found_decisions if not _is_a_task(item, found_tasks)], judge, timeline
-        )
-        standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
-        decided = [each for each in decided if each.found in standing]
-        meant = [second_look(self._chat, timeline, item) for item in found_tasks]
-        tasks = settle_tasks([item for item in meant if item], judge, timeline)
-        tasks = still_standing(
-            tasks, [*withdrawn, *(each.found for each in decided)], judge, timeline
-        )
+        decided, tasks = self._settle(reading)
         questions = _distinct([item for each in reading.notes for item in each.questions])
         self._step()
 
-        user_notes = [n for n in keep.decisions if n.origin is Origin.USER] if keep else []
-        user_tasks = [t for t in keep.action_items if t.origin is Origin.USER] if keep else []
-        user_questions = [n for n in keep.open_questions if n.origin is Origin.USER] if keep else []
-        user_points = (
-            [(c, p) for c in keep.chapters for p in c.points if p.origin is Origin.USER]
-            if keep
-            else []
-        )
-        taken = {item.id for item in (*user_notes, *user_tasks, *user_questions)}
-        taken |= {point.id for _, point in user_points}
-        ids = _fresh_ids(taken)
+        hand = _ByHand.of(self._keep)
+        ids = hand.fresh_ids()
         decisions = [
-            *user_notes,
+            *hand.decisions,
             *(
                 Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
                 for each in decided
-                if not self._written_by_hand(each.found, user_notes)
+                if not self._already(hand.decisions, each.found)
             ),
         ]
         action_items = [
-            *user_tasks,
+            *hand.action_items,
             *(
                 _action_item(next(ids), task)
                 for task in tasks
-                if not self._written_by_hand(task, user_tasks)
+                if not self._already(hand.action_items, task)
             ),
         ]
         open_questions = [
-            *user_questions,
+            *hand.open_questions,
             *(
                 Note(next(ids), item.text, item.evidence, Origin.MODEL)
                 for item in questions
-                if not self._written_by_hand(item, user_questions)
+                if not self._already(hand.open_questions, item)
             ),
         ]
         decisions.sort(key=self._place)
         action_items.sort(key=self._place)
         open_questions.sort(key=self._place)
 
-        topics = group(self._chat, [t for each in reading.notes for t in each.topics], timeline)
-        chapters = self._chapters(topics, reading.failed, user_points, ids)
+        topics = [topic for each in reading.notes for topic in each.topics]
+        grouped = group(self._chat, topics, self._timeline)
+        chapters = self._chapters(grouped, reading.failed, hand.points, ids)
         self._step()
 
-        if keep and keep.summary_origin is Origin.USER:
-            summary, origin = keep.summary, Origin.USER
-        else:
+        summary = hand.summary
+        if summary is None:
             summary = self._summary(
                 chapters, decisions, action_items, open_questions, reading.failed
             )
-            origin = Origin.MODEL
         self._step()
         return Minutes(
             summary,
-            origin,
+            Origin.MODEL if hand.summary is None else Origin.USER,
             tuple(chapters),
             tuple(decisions),
             tuple(action_items),
@@ -237,17 +248,37 @@ class _Assembly:
             self._terms([term for each in reading.notes for term in each.terms]),
         )
 
+    def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
+        timeline, judge = self._timeline, self._judge
+        withdrawn = [item for each in reading.matters for item in each.withdrawn]
+        tasks = [item for each in reading.matters for item in each.tasks]
+        decisions = [item for each in reading.matters for item in each.decisions]
+        decided = settle_decisions(
+            [item for item in decisions if not _is_a_task(item, tasks)], judge, timeline
+        )
+        standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
+        decided = [each for each in decided if each.found in standing]
+        meant = [second_look(self._chat, timeline, item) for item in tasks]
+        settled = settle_tasks([item for item in meant if item], judge, timeline)
+        takebacks = [*withdrawn, *(each.found for each in decided)]
+        return decided, still_standing(settled, takebacks, judge, timeline)
+
     def _place(self, item: Note | ActionItem) -> int:
         return self._timeline.first(item.evidence)
 
-    def _written_by_hand(self, item: Found, by_hand: Sequence[Note | ActionItem]) -> bool:
-        """Whether the person's own list already holds this matter."""
+    def _already(self, by_hand: Sequence[Note | ActionItem], item: Found) -> bool:
+        """Whether the person's own list holds this matter. Where both point at the same lines,
+        the person may have put a wrong date or name right, so a conflict is no new item."""
+
+        def same(each: Found) -> bool:
+            if likeness(item.text, each.text) > 0.7:
+                return True
+            relation = self._judge.relation(each, item)
+            shared = bool(set(each.evidence) & set(item.evidence))
+            return relation is Relation.SAME or (shared and relation is not Relation.OTHER)
+
         written = [Found(each.text, each.evidence) for each in by_hand]
-        return any(
-            likeness(item.text, each.text) > 0.7
-            or self._judge.relation(each, item) is not Relation.OTHER
-            for each in candidates(item, written)
-        )
+        return any(same(each) for each in candidates(item, written))
 
     def _chapters(
         self,
@@ -325,10 +356,6 @@ class _Assembly:
                 count = sum(times for _, times in lines)
                 terms[text.casefold()] = Term(text, kind, count, lines[0][0])
         return tuple(sorted(terms.values(), key=lambda term: -term.count))
-
-
-def _fresh_ids(taken: set[ItemId]) -> Iterator[ItemId]:
-    return (each for n in itertools.count(1) if (each := ItemId(f"i{n}")) not in taken)
 
 
 def _decision_text(decision: Decision) -> str:
