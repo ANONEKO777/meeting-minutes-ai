@@ -49,8 +49,8 @@ class LiveCaptions:
             if self.active:
                 raise AppError("live_busy", "已經有一場會議正在顯示即時字幕。", status=409)
             session = LiveSession(meeting_id, self._meeting_folder(meeting_id), self._ears())
-            self._session = session
             session.begin()
+            self._session = session
         session.wait_until_loaded()
 
     def stop(self, meeting_id: MeetingId) -> None:

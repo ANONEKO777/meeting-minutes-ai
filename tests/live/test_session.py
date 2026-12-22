@@ -140,6 +140,24 @@ def test_when_the_engine_falls_behind_partials_are_dropped_and_every_final_is_ke
     assert len(engine.heard) <= 8 + 2
 
 
+def test_a_partial_that_waited_too_long_does_not_replace_its_final(
+    tmp_path: Path, engine: FakeEngine
+) -> None:
+    tracks = [tmp_path / "mic.pcm", tmp_path / "system.pcm"]
+    for path in tracks:
+        append(path, speech(1500))
+    engine.gate.clear()
+    session = LiveSession(MeetingId("m1"), tmp_path, ears(engine))
+    session.begin()
+    assert engine.asked.wait(5)
+    for path in tracks:
+        append(path, silence(1000))
+    engine.gate.set()
+    wait_for(lambda: len(finals(session)) == 2)
+    session.stop()
+    assert [caption.final for caption in captions(session)] == [True, True]
+
+
 def test_a_partial_that_turns_out_to_be_nothing_is_taken_back(
     tmp_path: Path, session: LiveSession
 ) -> None:

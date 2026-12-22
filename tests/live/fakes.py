@@ -23,6 +23,7 @@ class FakeEngine:
         self.starts = 0
         self.closed = threading.Event()
         self.heard: list[Samples] = []
+        self.asked = threading.Event()
         self.gate = threading.Event()
         self.gate.set()
         """Cleared, it holds every answer back, like a computer that is too slow."""
@@ -45,6 +46,7 @@ class FakeEngine:
         self._alive = False
 
     def recognize(self, samples: Samples) -> str:
+        self.asked.set()
         self.gate.wait(10)
         if self.failures or not self._alive:
             self.failures = max(0, self.failures - 1)

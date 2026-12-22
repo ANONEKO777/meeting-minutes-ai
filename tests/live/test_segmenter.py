@@ -52,6 +52,14 @@ def test_a_sentence_is_final_as_soon_as_its_pause_is_long_enough() -> None:
     assert len(finals(segmenter.feed(silence(3 * FRAME_MS)))) == 1
 
 
+def test_the_soft_start_of_a_sentence_right_after_a_pause_is_kept() -> None:
+    pause = Rules().pause_ms + FRAME_MS
+    first, second = finals(cut(speech(1000), silence(pause), speech(1000), silence(1000)))
+    onset = 1000 + pause
+    assert second.start_ms == pytest.approx(onset - Rules().pad_ms, abs=NEAR)
+    assert first.end_ms <= second.start_ms
+
+
 def test_a_short_pause_inside_a_sentence_does_not_cut_it() -> None:
     assert len(finals(cut(speech(1000), silence(300), speech(1000)))) == 1
 
