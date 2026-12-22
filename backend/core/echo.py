@@ -5,13 +5,17 @@ would be written twice, once as the user's. `EchoRemover` learns how the compute
 at the microphone and subtracts it. It is a partitioned-block frequency-domain Kalman filter
 (Enzner and Vary 2006, Kuech 2014), which goes on learning while the user speaks.
 
-What it leaves is quiet enough to be read as silence most of the time. Silencing the rest as well
-was tried and cost more of the user's words than it saved: `docs/m0/echo.md`.
+What it leaves of an echo is quiet, but in a quiet room the voice detector still hears speech in it.
+So where the rest is far below the echo that was taken out, it is silenced. A user that much weaker
+than the loudspeaker could not be understood anyway. The measurements are in `docs/m0/echo.md`.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import NDArray
 
 Samples = NDArray[np.int16]
@@ -28,9 +32,18 @@ _LEAST_PATH = 1e-2
 _FOLLOW_CLOCK = 0.05
 _MOST_TURN = 0.1
 """Samples a block, 200 ppm."""
+_FAR_BELOW = 0.03
+"""Of the power of the echo, 15 dB below it."""
+_AROUND = 12
+"""How many blocks before and after count for that, 0.4 s each, so that a weak sound inside a word
+is judged with the rest of the word."""
+PIECE = 4096 * BLOCK
+"""131 s, how much of a recording to give `remove_recorded` at once. A loudspeaker that is switched
+on late in a piece is learnt from only what is left of the piece."""
 
 SETTINGS_KEY = (
-    f"echo1|{BLOCK}|{_PARTS}|{_KEEPS}|{_FIRST_DOUBT}|{_LEAST_PATH}|{_FOLLOW_CLOCK}|{_MOST_TURN}"
+    f"echo2|{BLOCK}|{_PARTS}|{_KEEPS}|{_FIRST_DOUBT}|{_LEAST_PATH}|{_FOLLOW_CLOCK}|{_MOST_TURN}"
+    f"|{_FAR_BELOW}|{_AROUND}|{PIECE}"
 )
 _TINY = 1e-6
 _FULL_SCALE = 32768
@@ -54,50 +67,38 @@ def _power(spectrum: Spectrum) -> Sound:
     return spectrum.real**2 + spectrum.imag**2
 
 
-class EchoRemover:
-    """For one meeting, whose two tracks come in pieces. It remembers what it learnt."""
+class _Filter:
+    """What was learnt of the way from the loudspeaker to the microphone. That way changes slowly,
+    so the blocks may be given in the order of time or against it."""
 
     def __init__(self) -> None:
         shape = (_PARTS, BLOCK + 1)
-        self._played = np.zeros(shape, np.complex64)
         self._path = np.zeros(shape, np.complex64)
         self._doubt = np.full(shape, _FIRST_DOUBT, np.float32)
         self._missed = np.zeros(BLOCK + 1, np.float32)
-        self._before = np.zeros(BLOCK, np.float32)
         self._turn = 0.0
         self._tones = (np.pi * np.arange(BLOCK + 1) / BLOCK).astype(np.float32)
 
-    def remove(self, mic: Samples, system: Samples) -> Samples:
-        """`mic` without the computer's sound. Both are the same stretch, in whole `BLOCK`s."""
-        out = np.empty_like(mic)
-        for at in range(0, len(mic), BLOCK):
-            part = slice(at, at + BLOCK)
-            heard, played = _loudness(mic[part]), _loudness(system[part])
-            rest = heard - self._echo(heard, played)
-            # Louder than before, it was not an echo: a headset was plugged in, for example.
-            if rest @ rest < heard @ heard:
-                out[part] = np.clip(np.rint(rest * _FULL_SCALE), -_FULL_SCALE, _FULL_SCALE - 1)
-            else:
-                out[part] = mic[part]
-        return out
+    def turn_round(self) -> None:
+        """From here on time runs the other way."""
+        self._turn = -self._turn
 
-    def _echo(self, heard: Sound, system: Sound) -> Sound:
-        """What of `heard` is the computer's sound, by what was learnt before this block."""
-        self._played = np.roll(self._played, 1, axis=0)
-        self._played[0] = _spectrum(np.concatenate([self._before, system]))
-        self._before = system
-        if not self._played.any():
+    def echo(self, heard: Sound, played: Spectrum) -> Sound:
+        """What of `heard` is the computer's sound, by what the other blocks taught. `played` is
+        that sound, this block first and then the ones before it."""
+        if not played.any():
             self._path *= self._clock()
             return np.zeros(BLOCK, np.float32)
-        echo = _sound((self._played * self._path).sum(axis=0))[BLOCK:]
-        self._learn(_spectrum(np.concatenate([np.zeros(BLOCK, np.float32), heard - echo])))
+        echo = _sound((played * self._path).sum(axis=0))[BLOCK:]
+        rest = _spectrum(np.concatenate([np.zeros(BLOCK, np.float32), heard - echo]))
+        self._learn(rest, played)
         return echo
 
-    def _learn(self, rest: Spectrum) -> None:
+    def _learn(self, rest: Spectrum, played: Spectrum) -> None:
         self._missed = (self._missed + _power(rest)) / 2
-        loud = _power(self._played)
+        loud = _power(played)
         gain = self._doubt / ((self._doubt * loud).sum(axis=0) / 2 + self._missed + _TINY)
-        reach = _sound(gain * self._played.conj() * rest)
+        reach = _sound(gain * played.conj() * rest)
         reach[:, BLOCK:] = 0
         change = _spectrum(reach)
         self._hear_clock(change)
@@ -120,3 +121,75 @@ class EchoRemover:
 
     def _clock(self) -> Spectrum:
         return np.exp(-1j * self._turn * self._tones).astype(np.complex64)
+
+
+class EchoRemover:
+    """For one meeting, whose two tracks come in pieces of the same length, in whole `BLOCK`s. It
+    remembers what it learnt."""
+
+    def __init__(self) -> None:
+        self._filter = _Filter()
+        self._before = np.zeros(_PARTS * BLOCK, np.float32)
+        self._powers = np.zeros((2, _AROUND), np.float32)
+
+    def remove(self, mic: Samples, system: Samples) -> Samples:
+        """`mic` without the computer's sound, by what was learnt before each moment."""
+        heard, played = self._hear(mic, system)
+        rest = _quietest(mic, [heard - _echo(self._filter, heard, played)])
+        return self._silence_echoes(mic, rest, after=0)
+
+    def remove_recorded(self, mic: Samples, system: Samples) -> Samples:
+        """The same for a piece that need not be used at once. It is gone over a second time from
+        its end, so that what comes later teaches too: the first words of a meeting, or the first
+        after a loudspeaker is switched on, are heard before the filter knows the way."""
+        heard, played = self._hear(mic, system)
+        forward = _echo(self._filter, heard, played)
+        back = deepcopy(self._filter)
+        back.turn_round()
+        backward = _echo(back, heard[::-1], played[::-1])[::-1]
+        rest = _quietest(mic, [heard - forward, heard - backward])
+        return self._silence_echoes(mic, rest, after=_AROUND)
+
+    def _hear(self, mic: Samples, system: Samples) -> tuple[Sound, Spectrum]:
+        """The blocks of the microphone, and for each the computer's sound of that block and of
+        the `_PARTS - 1` before it."""
+        sound = np.concatenate([self._before, _loudness(system)])
+        self._before = sound[-_PARTS * BLOCK :]
+        spectra = _spectrum(sliding_window_view(sound, 2 * BLOCK)[::BLOCK])
+        played = sliding_window_view(spectra, _PARTS, axis=0)[..., ::-1]
+        return _loudness(mic).reshape(-1, BLOCK), played.transpose(0, 2, 1)
+
+    def _silence_echoes(self, mic: Samples, rest: Samples, *, after: int) -> Samples:
+        """`rest` without the blocks where next to nothing is left beside the echo, judged with
+        `_AROUND` blocks before each and `after` blocks behind it."""
+        left = _loudness(rest)
+        powers = np.stack([_block_power(left), _block_power(_loudness(mic) - left)])
+        powers = np.concatenate([self._powers, powers], axis=1)
+        self._powers = powers[:, -_AROUND:]
+        padded = np.pad(powers, ((0, 0), (0, after)))
+        left, echo = sliding_window_view(padded, _AROUND + 1 + after, axis=1).sum(axis=2)
+        return np.where(np.repeat(left < _FAR_BELOW * echo, BLOCK), np.int16(0), rest)
+
+
+def _block_power(sound: Sound) -> Sound:
+    return (sound.reshape(-1, BLOCK) ** 2).sum(axis=1)
+
+
+def _echo(filter: _Filter, heard: Sound, played: Spectrum) -> Sound:
+    out = np.empty_like(heard)
+    for at, block in enumerate(heard):
+        out[at] = filter.echo(block, played[at])
+    return out
+
+
+def _quietest(mic: Samples, rests: list[Sound]) -> Samples:
+    """For each block the rest that has least left in it. One that is louder than the microphone
+    was did not take out an echo: a headset was plugged in, for example."""
+    blocks = mic.reshape(-1, BLOCK).copy()
+    least = _block_power(_loudness(blocks))
+    for rest in rests:
+        power = _block_power(rest)
+        better = power < least
+        blocks[better] = np.clip(np.rint(rest[better] * _FULL_SCALE), -_FULL_SCALE, _FULL_SCALE - 1)
+        least = np.minimum(least, power)
+    return blocks.ravel()

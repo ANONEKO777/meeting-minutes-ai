@@ -164,6 +164,8 @@ async function drive() {
   const mine = written.filter((u) => u.track === "mic");
   step(`the recording has ${written.length - mine.length} lines of the computer and ${mine.length} of the microphone`);
   assert.ok(written.length > mine.length, "nothing the computer played was written");
+  const repeated = mine.filter((u) => u.start_ms > 5000).map((u) => u.start_ms);
+  assert.deepEqual(repeated, [], "what the computer played was written again as the user's words, at these ms");
 
   console.log(errors.length ? `errors in the page:\n${errors.join("\n")}` : "no errors in the page");
 }

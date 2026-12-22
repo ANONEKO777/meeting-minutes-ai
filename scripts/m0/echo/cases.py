@@ -6,6 +6,9 @@ meeting do, and neither track holds a trace of the other. What the loudspeaker a
 microphone is that sound clipped softly like a small speaker, moved by a clock that is off, played
 through a made-up room and added at a chosen level against the user's own voice.
 
+In `CONDITIONS` the user talks a lot. In `QUIET` the user is silent throughout or speaks a sixth of
+the time, as one of six people does.
+
 The meetings are the ones `scripts/m0/diar/prepare.py` (branch `m0-diar`) writes.
 """
 
@@ -15,7 +18,9 @@ import json
 import os
 import wave
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -56,15 +61,37 @@ CONDITIONS = (
     "headset-leak",
     *LOUDSPEAKER_DB,
     "speaker-5-steady",
+    "switched-on",
+    "switched-off",
     "returned-voice",
     "same-room",
     "room-microphone",
 )
 """`headset-leak`: the headset's own speaker at -45 dB. `speaker-5-steady`: as
-`speaker-5` with a clock that is right. `returned-voice`: as `speaker-5`, and a
+`speaker-5` with a clock that is right. `switched-on`, `switched-off`: as `speaker-5`, with a
+headset for the first or the last half. `returned-voice`: as `speaker-5`, and a
 remote person's loudspeaker sends the user's voice back 250 ms later. `same-room`: the headsets as
 they were recorded, all in one room. `room-microphone`: the microphone in the middle of that room,
 while the others' voices also come back over the network 150 ms later."""
+
+
+@dataclass(frozen=True, slots=True)
+class Quiet:
+    user: Literal["silent", "seldom"]
+    db: int
+    delay_ms: int
+    noise: bool
+
+
+COPIES = {f"copy {ms} ms": ms for ms in (0, 10, 50)}
+"""The microphone track is the computer's track that much later, without a room or any noise."""
+QUIET = {
+    f"{user} {db:+} dB {ms} ms {'noise' if noise else 'still'}": Quiet(user, db, ms, noise)
+    for user, noise, db, ms in product(
+        ("silent", "seldom"), (True, False), (-15, -5, 5), (10, 50, 250)
+    )
+}
+"""`noise` is that of the room, `still` is without any."""
 NAMES = tuple(
     f"R{name}"
     for name in (
@@ -109,6 +136,23 @@ def _cut(corpus: str, name: str, start_s: int) -> tuple[Audio, tuple[Said, ...]]
         if first <= s.start_ms and s.end_ms <= last
     )
     return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0, said
+
+
+def _seldom(voice: Audio, said: tuple[Said, ...], seed: int) -> tuple[Audio, tuple[Said, ...]]:
+    """Some of the turns, until they add up to a sixth of the time. The rest is silence, as it is
+    between turns already."""
+    chosen: list[Said] = []
+    left_ms = LENGTH_S * 1000 // 6
+    for at in np.random.default_rng(seed).permutation(len(said)):
+        if left_ms <= 0:
+            break
+        chosen.append(said[at])
+        left_ms -= said[at].end_ms - said[at].start_ms
+    out = np.zeros_like(voice)
+    for turn in chosen:
+        part = slice(turn.start_ms * RATE // 1000, turn.end_ms * RATE // 1000)
+        out[part] = voice[part]
+    return out, tuple(sorted(chosen, key=lambda turn: turn.start_ms))
 
 
 def through(sound: Audio, response: NDArray[np.float64]) -> Audio:
@@ -166,6 +210,7 @@ def recorded(sound: Audio) -> Audio:
 def make(name: str, condition: str) -> Case:
     index = NAMES.index(name)
     rng = np.random.default_rng(index)
+    quiet = QUIET.get(condition)
     start = window(name)
     noise = rng.normal(scale=ROOM_NOISE_RMS, size=LENGTH_S * RATE).astype(np.float32)
     if condition in ("same-room", "room-microphone"):
@@ -181,8 +226,14 @@ def make(name: str, condition: str) -> Case:
             name, condition, recorded(mic + noise), recorded(system), user + noise, mine, others
         )
     voice, mine = _cut("ali-mic-gated", name, start)
+    if quiet and quiet.user == "seldom":
+        voice, mine = _seldom(voice, mine, seed=index)
     other = NAMES[(index + 3) % len(NAMES)]
     system, others = _cut("ali-system-gated", other, window(other))
+    if condition in COPIES:
+        late = COPIES[condition] * RATE // 1000
+        mic = np.concatenate([np.zeros(late, np.float32), system])[: len(system)]
+        return Case(name, condition, recorded(mic), recorded(system), voice * 0, (), others)
     if condition.startswith("headset"):
         user = voice + noise
         leak = through(system, room(rng, 1, 0.05, 10))
@@ -196,8 +247,19 @@ def make(name: str, condition: str) -> Case:
     ppm = rng.uniform(-50, 50)
     if condition != "speaker-5-steady":
         played = off_clock(played, ppm)
-    heard = through(played, room(rng, rng.uniform(5, 300), reverb_s, rng.uniform(-3, 6)))
+    delay_ms = rng.uniform(5, 300)
     db = LOUDSPEAKER_DB.get(condition, -5)
+    if quiet:
+        delay_ms, db = quiet.delay_ms, quiet.db
+    heard = through(played, room(rng, delay_ms, reverb_s, rng.uniform(-3, 6)))
     gain = 10 ** (db / 20) * level(voice) / level(heard)
+    if quiet and not quiet.noise:
+        noise = noise * 0
+    if quiet and quiet.user == "silent":
+        voice, mine = voice * 0, ()
+    if condition == "switched-on":
+        heard[: len(heard) // 2] = 0
+    if condition == "switched-off":
+        heard[len(heard) // 2 :] = 0
     mic = recorded(np.asarray(voice + noise + heard * gain, np.float32))
     return Case(name, condition, mic, recorded(system), voice + noise, mine, others)

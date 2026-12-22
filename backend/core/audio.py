@@ -18,7 +18,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from backend.core import processes
-from backend.core.echo import BLOCK, EchoRemover
+from backend.core.echo import BLOCK, PIECE, EchoRemover
 from backend.core.errors import AppError
 from backend.core.files import flush_to_disk, replace
 from backend.core.ports import Cancelled
@@ -242,10 +242,10 @@ def without_echo(
 
     total = pcm_samples(mic)
     with mic.open("rb") as mine, system.open("rb") as played, _pcm_wav(wav) as writer:
-        for start in range(0, total, _BLOCK_SAMPLES):
+        for start in range(0, total, PIECE):
             if cancel is not None and cancel.is_set():
                 raise Cancelled
-            size = min(_BLOCK_SAMPLES, total - start)
+            size = min(PIECE, total - start)
             whole = -(-size // BLOCK) * BLOCK
-            clean = remover.remove(samples(mine, whole), samples(played, whole))
+            clean = remover.remove_recorded(samples(mine, whole), samples(played, whole))
             writer.writeframes(clean[:size].astype("<i2").tobytes())

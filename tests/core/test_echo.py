@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from backend.core.echo import BLOCK, EchoRemover
+from backend.core.echo import BLOCK, PIECE, EchoRemover
 
 RATE = 16_000
 Sound = NDArray[np.float64]
@@ -45,6 +45,13 @@ def cleaned(mic: NDArray[np.int16], system: NDArray[np.int16], blocks: int = 100
     whole = len(mic) // BLOCK * BLOCK
     parts = [slice(at, min(at + step, whole)) for at in range(0, whole, step)]
     return np.concatenate([remover.remove(mic[part], system[part]) for part in parts])
+
+
+def cleaned_whole(mic: NDArray[np.int16], system: NDArray[np.int16]) -> NDArray[np.int16]:
+    """As the full run does it, with the recording at hand."""
+    remover, whole = EchoRemover(), len(mic) // BLOCK * BLOCK
+    parts = [slice(at, min(at + PIECE, whole)) for at in range(0, whole, PIECE)]
+    return np.concatenate([remover.remove_recorded(mic[p], system[p]) for p in parts])
 
 
 def loudness(sound: NDArray[np.int16], start_s: float, end_s: float) -> float:
@@ -109,3 +116,47 @@ def test_a_loudspeaker_that_is_switched_on_later_is_learnt() -> None:
     mic = pcm(echo)
     clean = cleaned(mic, pcm(others))
     assert loudness(clean, 90, 119) < 0.15 * loudness(mic, 90, 119)
+
+
+@pytest.mark.parametrize("late_ms", [0, 10, 50])
+def test_nothing_is_left_of_a_microphone_that_hears_only_the_computer(late_ms: int) -> None:
+    system = np.clip(talk(26, who=1), -32768, 32767).astype(np.int16)
+    mic = np.concatenate([np.zeros(late_ms * RATE // 1000, np.int16), system])[: len(system)]
+    assert not cleaned_whole(mic, system).any()
+    assert not cleaned(mic, system)[15 * RATE :].any()
+
+
+def test_a_recording_is_clean_from_the_first_word() -> None:
+    others = talk(60, who=1)
+    mic = pcm(heard(others, delay_ms=120, gain=0.5))
+    clean = cleaned_whole(mic, pcm(others))
+    assert loudness(clean, 0, 5) < 0.1 * loudness(mic, 0, 5)
+
+
+def test_a_recording_is_clean_at_once_when_the_loudspeaker_is_switched_on_or_off() -> None:
+    others = talk(120, who=1)
+    user = np.concatenate([silence(66), talk(10, who=2), silence(44)])
+    on, off = (heard(others, delay_ms=60, gain=0.5) for _ in range(2))
+    on[: 60 * RATE] = 0
+    off[60 * RATE :] = 0
+    for echo in (on, off):
+        mic = pcm(echo + user)
+        clean = cleaned_whole(mic, pcm(others))
+        assert kept(clean, user, 66, 76) > 0.97
+        for start in (0, 55, 61, 100):
+            assert loudness(clean, start, start + 5) < 0.1 * loudness(
+                pcm(on + off), start, start + 5
+            )
+
+
+@pytest.mark.parametrize("gain", [0.5, 1.5])
+def test_a_recording_keeps_the_user_who_seldom_speaks(gain: float) -> None:
+    others = talk(180, who=1)
+    user = np.concatenate(
+        [silence(5), talk(3, who=2), silence(121), talk(5, who=3), silence(40), talk(6, who=4)]
+    )
+    mic = pcm(heard(others, delay_ms=120, gain=gain) + user)
+    clean = cleaned_whole(mic, pcm(others))
+    for start, end in ((5, 8), (129, 134), (174, 179)):
+        assert kept(clean, user, start, end) > 0.95
+    assert loudness(clean, 20, 120) < 0.05 * loudness(mic, 20, 120)
