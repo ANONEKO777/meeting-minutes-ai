@@ -9,7 +9,7 @@
     },
     "linux": {
       "deb": {
-        "recommends": ["libvulkan1"],
+        "recommends": ["libvulkan1", "fonts-noto-cjk"],
         "files": {
           "/usr/share/doc/meeting-minutes-ai/copyright": "../../installer/linux/copyright"
         }

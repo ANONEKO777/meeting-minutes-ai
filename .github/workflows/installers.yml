@@ -234,14 +234,18 @@ jobs:
           name: release-linux
           path: release
       - *fetch-clip
-      # An AppImage needs FUSE 2, whose package has another name since Ubuntu 24.04.
-      - name: A screen, a session bus and FUSE
+      # A runner has no desktop. An AppImage takes the graphics and font libraries from the desktop's
+      # system, because they belong to its driver. It also needs FUSE 2, whose package has another
+      # name since Ubuntu 24.04.
+      - name: What a desktop has, and FUSE
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends xvfb imagemagick dbus
+          sudo apt-get install -y -q --no-install-recommends xvfb imagemagick dbus fonts-noto-cjk \
+            libegl1 libgles2 libgl1 libgbm1 libdrm2 libwayland-client0 libx11-xcb1 \
+            libharfbuzz0b libfribidi0 libfontconfig1
           sudo apt-get install -y -q --no-install-recommends libfuse2t64 ||
             sudo apt-get install -y -q --no-install-recommends libfuse2
-      # First, because the .deb brings libraries that an AppImage has to do without.
+      # First, because the .deb brings more libraries, which could hide one that is missing.
       - name: Use, start and remove the AppImage
         run: |
           dbus-run-session -- uv run --no-project python scripts/release/try_app.py install \

@@ -24,7 +24,7 @@ $notes
 ## 在 Linux 上安裝（64 位元 x86，Ubuntu 22.04、Debian 12 以後）
 
 - **Ubuntu、Debian 和以它們為基礎的發行版：** 下載 `$deb`，在它的資料夾執行 `sudo apt install ./$deb`。
-- **其他發行版：** 下載 `$appimage`，用 `chmod +x` 讓它可以執行，再打開它。它需要 FUSE 2。
+- **其他發行版：** 下載 `$appimage`，用 `chmod +x` 讓它可以執行，再打開它。它需要一般的桌面環境、FUSE 2 和中文字型。
 
 有顯示卡的電腦請先安裝它的 Vulkan 驅動程式。沒有的話，App 會用 CPU 執行。
 

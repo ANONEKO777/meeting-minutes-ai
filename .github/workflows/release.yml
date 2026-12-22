@@ -64,9 +64,7 @@ jobs:
             echo "$end"
           } >> "$GITHUB_OUTPUT"
 
-  # TEMPORARY: only for a tag, while the installers are being made. It takes three Mac runners.
   tests:
-    if: github.ref_type == 'tag'
     needs: version
     uses: ./.github/workflows/ci.yml
 
