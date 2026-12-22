@@ -245,7 +245,7 @@ export function PeopleField({ value, onChange }: { readonly value: number | null
       有幾個人說話
       <select value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} data-testid="people">
         <option value="">不確定，自動估計</option>
-        {Array.from({ length: 15 }, (_, i) => i + 2).map((n) => (
+        {Array.from({ length: 16 }, (_, i) => i + 1).map((n) => (
           <option key={n} value={n}>
             {n} 人
           </option>
