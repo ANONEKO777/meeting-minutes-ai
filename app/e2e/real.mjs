@@ -155,6 +155,16 @@ async function drive() {
   await shot("stopped");
   step(`the recording stopped; the page shows ${await page.evaluate(() => location.hash)}`);
 
+  const heard = join(recording, "..", "transcript.json");
+  await until("the recording to be written out", () => existsSync(heard), 300_000);
+  await page.locator("[data-line='0']").waitFor({ timeout: 60_000 });
+  await shot("recording-transcript");
+  // The recorder puts the same sound on both tracks, as a microphone does that hears only the loudspeakers.
+  const written = JSON.parse(readFileSync(heard, "utf8")).utterances;
+  const mine = written.filter((u) => u.track === "mic");
+  step(`the recording has ${written.length - mine.length} lines of the computer and ${mine.length} of the microphone`);
+  assert.ok(written.length > mine.length, "nothing the computer played was written");
+
   console.log(errors.length ? `errors in the page:\n${errors.join("\n")}` : "no errors in the page");
 }
 
