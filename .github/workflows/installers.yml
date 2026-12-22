@@ -23,6 +23,8 @@ env:
   # The interpreter goes into the app, so it is a build uv knows the hash of, and not the runner's.
   UV_PYTHON: "3.11.18"
   UV_PYTHON_PREFERENCE: only-managed
+  # try_app.py prints Chinese, and a Windows runner's own code page has none.
+  PYTHONUTF8: "1"
 
 defaults:
   run:

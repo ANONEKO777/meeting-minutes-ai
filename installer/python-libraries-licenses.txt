@@ -3,7 +3,7 @@ linked into NumPy's OpenBLAS library on Windows. The license texts are copied fr
 project's source at the version named.
 
 ==============================================================================
-OpenSSL 3.0, in the Windows app and the Mac app   License: Apache-2.0
+OpenSSL 3, in the app on every system   License: Apache-2.0
 Source: https://github.com/openssl/openssl (LICENSE.txt at openssl-3.0.13)
 ==============================================================================
                                  Apache License
@@ -184,7 +184,7 @@ Source: https://github.com/openssl/openssl (LICENSE.txt at openssl-3.0.13)
    END OF TERMS AND CONDITIONS
 
 ==============================================================================
-ncurses 5.9, in the Mac app   License: MIT-style (X11 with a distribution clause)
+ncurses, in the Mac app and the Linux app   License: MIT-style (X11 with a distribution clause)
 Source: https://invisible-island.net/ncurses/ (README at v5_9_20120616)
 ==============================================================================
 Copyright (c) 1998-2006,2011 Free Software Foundation, Inc.
@@ -214,7 +214,7 @@ sale, use or other dealings in this Software without prior written
 authorization.
 
 ==============================================================================
-libffi 3.4, in the Windows app   License: MIT
+libffi, in the app on every system   License: MIT
 Source: https://github.com/libffi/libffi (LICENSE at v3.4.4)
 ==============================================================================
 libffi - Copyright (c) 1996-2022  Anthony Green, Red Hat, Inc and others.

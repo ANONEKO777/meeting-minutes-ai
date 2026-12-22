@@ -59,23 +59,23 @@ def run(*command: str | Path, cwd: Path = ROOT, env: Mapping[str, str] | None = 
     # npm and npx are scripts on Windows, which only their full name starts.
     words[0] = shutil.which(words[0]) or words[0]
     print("+ " + " ".join(words), flush=True)
-    said: list[str] = []
+    said: list[bytes] = []
     with subprocess.Popen(
         words,
         cwd=cwd,
         env={**os.environ, **(env or {})},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        encoding="utf-8",
-        errors="replace",
     ) as process:
         assert process.stdout is not None
         for line in process.stdout:
-            print(line, end="", flush=True)
+            # As bytes: a Windows console cannot show every character that npm writes.
+            sys.stdout.buffer.write(line)
+            sys.stdout.flush()
             said.append(line)
     if process.returncode != 0:
         raise BuildError(f"{words[0]} ended with {process.returncode}")
-    return "".join(said)
+    return b"".join(said).decode("utf-8", errors="replace")
 
 
 def pack_backend(system: str) -> None:
