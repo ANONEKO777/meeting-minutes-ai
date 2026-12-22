@@ -57,7 +57,7 @@
 | `GET /api/jobs/{id}/events` | SSE，見下 | core |
 | `POST /api/jobs/{id}/cancel` | | core |
 | `POST /api/live/{meeting id}/start`、`/stop` | 開始或停止即時字幕 | live |
-| `GET /api/live/{meeting id}/events` | SSE，`event: caption`，資料是 `LiveCaption` | live |
+| `GET /api/live/{meeting id}/events` | SSE，`event: caption`，資料是 `LiveCaption`。同一個 `id` 的新字幕取代舊的；`final` 而且文字是空的，表示那段不是語音，要移除。結束時送 `done`，中斷時送 `failed`，資料是 `{code,message}` | live |
 | `GET /api/setup` | 硬體、建議的設定檔、每個模型的大小、授權與狀態 | manager |
 | `POST /api/setup/downloads` | `{"ids":[...]}` → `{"job_id"}`，事件格式和工作相同 | manager |
 

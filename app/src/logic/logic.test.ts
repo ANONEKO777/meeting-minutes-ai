@@ -163,6 +163,10 @@ describe("captions", () => {
     const events = [caption("1", 0, "大", false), caption("2", 5000, "嗨", false), caption("1", 0, "大家好", true), caption("3", 3000, "早", true), caption("1", 0, "大", false)];
     expect(events.reduce(putCaption, [] as ReturnType<typeof putCaption>).map((c) => c.text)).toEqual(["大家好", "早", "嗨"]);
   });
+  it("takes a draft away when the finished version has no words", () => {
+    const events = [caption("1", 0, "大家好", true), caption("2", 3000, "嗯", false), caption("2", 3000, "", true), caption("3", 6000, "", true)];
+    expect(events.reduce(putCaption, [] as ReturnType<typeof putCaption>).map((c) => c.id)).toEqual(["1"]);
+  });
 });
 
 describe("job events", () => {

@@ -13,14 +13,12 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
 from typing import Protocol
 
-from opencc_purepy import OpenCC
-
 from backend.core.errors import AppError
 from backend.core.model import LiveCaption, MeetingId, Track
+from backend.core.zh_script import traditional
 from backend.live.audio import Samples
 from backend.live.segmenter import Segmenter, SpeechScore, Stretch
 from backend.live.server import EngineLost
@@ -146,7 +144,7 @@ class LiveSession:
     def _run(self) -> None:
         try:
             self._engine.start()
-            _traditional("")
+            traditional([""])
             self._loaded.set()
             self._listen()
         except AppError as error:
@@ -196,7 +194,7 @@ class LiveSession:
         return more
 
     def _caption(self, track: Track, stretch: Stretch) -> None:
-        text = _traditional(self._recognize(stretch.samples))
+        text = traditional([self._recognize(stretch.samples)])[0]
         name = f"{track}-{stretch.start_ms}"
         # An empty final takes back a partial that turned out to be nothing.
         if text or (stretch.final and name in self._newest):
@@ -223,12 +221,3 @@ def _lost() -> AppError:
         "即時字幕中斷了，請重新開始字幕。錄音不受影響，結束後仍可產生逐字稿。",
         status=500,
     )
-
-
-@cache
-def _converter() -> OpenCC:
-    return OpenCC("s2tw")
-
-
-def _traditional(text: str) -> str:
-    return _converter().convert(text)
