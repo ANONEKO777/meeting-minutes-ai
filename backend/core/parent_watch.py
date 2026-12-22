@@ -1,9 +1,10 @@
 """End the backend when the desktop shell that started it is gone.
 
-Windows kills the backend through a job object and a Mac has no such thing, so a shell that was
-killed hard (not closed) would leave the backend and its children running. The shell passes its own
-pid in `MMAI_PARENT_PID`; a thread here checks that the pid is still alive and asks the server to
-stop when it is not. A backend started from a terminal gets no such variable and watches nothing."""
+Windows kills the backend through a job object. macOS and Linux have no such thing, so a shell
+that was killed hard (not closed) would leave the backend and its children running. The shell
+passes its own pid in `MMA_PARENT_PID`; a thread here checks that the pid is still alive and asks
+the server to stop when it is not. A backend started from a terminal gets no such variable and
+watches nothing."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping
 
-PARENT_PID_ENV = "MMAI_PARENT_PID"
+PARENT_PID_ENV = "MMA_PARENT_PID"
 CHECK_EVERY_S = 2.0
 MAX_PID = 2**31 - 1
 

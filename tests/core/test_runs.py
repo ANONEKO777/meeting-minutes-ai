@@ -146,8 +146,7 @@ def test_cancel_stops_the_run_and_the_next_one_goes_on(tmp_path: Path) -> None:
         meeting = api.imported(tmp_path)
         job = api.call("POST", f"/meetings/{meeting}/process")["job_id"]
         assert engines.blocked.wait(10)
-        assert api.detail(meeting)["active_job"]["id"] == job
-        assert api.detail(meeting)["active_job"]["step"] == "asr"
+        assert api.detail(meeting)["active_job"] == job
         assert api.error("POST", f"/meetings/{meeting}/process") == (409, "meeting_busy")
         assert api.error("DELETE", f"/meetings/{meeting}") == (409, "meeting_busy")
         api.call("POST", f"/jobs/{job}/cancel")
@@ -170,7 +169,7 @@ def test_one_meeting_at_a_time_and_a_waiting_one_can_be_cancelled(tmp_path: Path
         api.call("POST", f"/jobs/{dropped}/cancel")
         assert api.events(dropped)[-1][0] == "cancelled"
         assert api.detail(third)["meeting"]["state"] == "ready"
-        assert api.detail(second)["active_job"]["status"] == "queued"
+        assert api.detail(second)["active_job"] == waiting
         assert engines.ran == ["vad"]
         engines.release.set()
         assert api.events(running_job)[-1][0] == "done"
@@ -302,7 +301,7 @@ def test_live_captions_keep_a_run_waiting(tmp_path: Path) -> None:
         with services.jobs.model_gate:
             job = api.call("POST", f"/meetings/{meeting}/process")["job_id"]
             api.call("PATCH", f"/meetings/{meeting}", {"title": "改名"})
-            assert api.detail(meeting)["active_job"]["status"] == "queued"
+            assert api.detail(meeting)["active_job"] == job
             assert engines.ran == []
         assert api.events(job)[-1][0] == "done"
         wait_for(lambda: api.detail(meeting)["active_job"] is None)

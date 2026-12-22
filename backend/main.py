@@ -8,14 +8,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import importlib
-import importlib.util
 import logging
 import os
 import socket
 import sys
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 
@@ -37,10 +36,9 @@ from backend.engines.paths import clear_abandoned_work
 from backend.engines.settings import EngineSettings, build_ports
 
 APP_DIR = "meeting-minutes-ai"
-USER_DATA_ENV = "MMAI_USER_DATA"
+USER_DATA_ENV = "MMA_USER_DATA"
 ENGINES_FILE = "engines.json"
 GRACEFUL_SHUTDOWN_S = 5
-OTHER_PARTS = ("backend.api.live", "backend.api.setup")
 
 
 def default_user_data(
@@ -89,18 +87,24 @@ def make_services(
     )
 
 
-def routers(services: Services) -> list[APIRouter]:
-    """Every router, with those of the other parts when they are there. A part whose `router`
-    takes something else than `Services` is given it here."""
-    found = [meetings.router(services), jobs.router(services)]
-    for name in OTHER_PARTS:
-        if importlib.util.find_spec(name) is not None:
-            found.append(importlib.import_module(name).router(services))
-    return found
+@dataclass(frozen=True, slots=True)
+class Part:
+    """Another part of the app that answers requests, such as live captions."""
+
+    router: APIRouter
+    shutdown: Callable[[], None] = lambda: None
+
+
+def other_parts(services: Services) -> list[Part]:
+    """Where live captions and the setup page are connected."""
+    return []
 
 
 def create_app(
-    services: Services, guard: GuardConfig, on_ready: Callable[[], None] | None = None
+    services: Services,
+    guard: GuardConfig,
+    parts: Sequence[Part] = (),
+    on_ready: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Holds the data folder until it stops. Raises `AppError` when another service has it."""
     held = DataFolderLock.acquire(services.user_data)
@@ -112,12 +116,14 @@ def create_app(
         if on_ready is not None:
             on_ready()
         yield
+        for part in parts:
+            await asyncio.to_thread(part.shutdown)
         await asyncio.to_thread(services.jobs.shutdown)
         held.release()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     errors.install(app)
-    for router in routers(services):
+    for router in (meetings.router(services), jobs.router(services), *(p.router for p in parts)):
         app.include_router(router)
 
     @app.get("/api/health")
@@ -135,7 +141,11 @@ def serve(services: Services, extra_origins: Sequence[str]) -> None:
     port: int = listener.getsockname()[1]
     token = new_token()
     guard = GuardConfig(token, local_hosts(port), app_origins() | frozenset(extra_origins))
-    app = create_app(services, guard, lambda: print(f"READY port={port} token={token}", flush=True))
+
+    def ready() -> None:
+        print(f"READY port={port} token={token}", flush=True)
+
+    app = create_app(services, guard, other_parts(services), ready)
     server = uvicorn.Server(
         uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S)
     )

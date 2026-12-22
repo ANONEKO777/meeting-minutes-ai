@@ -72,7 +72,7 @@ def test_the_backend_is_told_once_when_the_shell_is_gone() -> None:
         ("win32", {"LOCALAPPDATA": "/local"}, "/local/meeting-minutes-ai"),
         ("darwin", {}, "/home/a/Library/Application Support/meeting-minutes-ai"),
         ("linux", {}, "/home/a/.local/share/meeting-minutes-ai"),
-        ("linux", {"MMAI_USER_DATA": "/elsewhere"}, "/elsewhere"),
+        ("linux", {"MMA_USER_DATA": "/elsewhere"}, "/elsewhere"),
     ],
 )
 def test_where_the_data_is_kept(system: str, env: dict[str, str], expected: str) -> None:
@@ -94,7 +94,7 @@ def test_ffmpeg_is_looked_for_where_each_system_keeps_it(tmp_path: Path) -> None
     assert find(given, "win32", PATH=str(path)) == given / "ffmpeg.exe"
     assert find(None, "win32", PATH=str(path)) == path / "ffmpeg.exe"
     assert find(None, "linux", PATH=str(path)) == path / "ffmpeg"
-    assert find(None, "linux", PATH=str(path), MMAI_FFMPEG_DIR=str(given)) == given / "ffmpeg"
+    assert find(None, "linux", PATH=str(path), MMA_FFMPEG_DIR=str(given)) == given / "ffmpeg"
     assert find(None, "darwin", PATH=str(path)) == path / "ffmpeg"
     assert find(None, "darwin") == brew / "ffmpeg"
     for system in ("win32", "linux"):

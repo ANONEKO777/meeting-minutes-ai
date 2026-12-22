@@ -141,7 +141,7 @@ def router(services: Services) -> APIRouter:
             "meeting": codec.to_json(store.meeting(meeting_id)),
             "transcript": None if transcript is None else codec.to_json(transcript),
             "minutes": None if minutes is None else codec.to_json(minutes),
-            "active_job": None if job is None else job.describe(),
+            "active_job": None if job is None else job.id,
         }
 
     @routes.patch("/{meeting_id}")

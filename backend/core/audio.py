@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16_000
 SAMPLE_BYTES = 2
-TOOL_DIR_ENV = "MMAI_FFMPEG_DIR"
+TOOL_DIR_ENV = "MMA_FFMPEG_DIR"
 HOMEBREW_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 """A desktop app on a Mac does not get the shell's PATH, so these are looked in after it."""
 
@@ -58,7 +58,7 @@ def find_tool(
     system: str = sys.platform,
     homebrew: Sequence[str] = HOMEBREW_DIRS,
 ) -> Path:
-    """Look in `tool_dir`, then in `$MMAI_FFMPEG_DIR`, then on PATH, and on a Mac then in the
+    """Look in `tool_dir`, then in `$MMA_FFMPEG_DIR`, then on PATH, and on a Mac then in the
     Homebrew folders. A PATH entry that is not a full path is passed over, because it means the
     current folder or one under it."""
     env = os.environ if env is None else env

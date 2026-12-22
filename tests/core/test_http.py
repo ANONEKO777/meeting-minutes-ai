@@ -3,14 +3,20 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from docx import Document
+from fastapi import APIRouter
+from fastapi.testclient import TestClient
 
+from backend.api.auth import GuardConfig
 from backend.core import codec
+from backend.core.errors import AppError
 from backend.core.model import Meeting, Minutes, Transcript
+from backend.main import Part, create_app, make_services
 from tests.core.support import TOKEN, Api, FakeEngines, running
 
 SAMPLE = json.loads(
@@ -229,3 +235,22 @@ def test_nothing_to_export_yet(tmp_path: Path) -> None:
         assert api.error("GET", at + "mindmap.md") == (409, "no_minutes")
         assert api.error("GET", at + "pdf") == (422, "unknown_format")
         assert "逐字稿" in export(api, meeting, "md").content.decode()
+
+
+def test_another_part_of_the_app_answers_behind_the_same_guard(tmp_path: Path) -> None:
+    routes, stopped = APIRouter(prefix="/api/live"), threading.Event()
+
+    @routes.get("/{meeting_id}/events")
+    def events(meeting_id: str) -> dict[str, str]:  # pyright: ignore[reportUnusedFunction]
+        raise AppError("live_not_started", "還沒有開始即時字幕。", status=404)
+
+    services = make_services(tmp_path / "data")
+    guard = GuardConfig(TOKEN, frozenset({"127.0.0.1"}))
+    app = create_app(services, guard, [Part(routes, stopped.set)])
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        api: Any = client
+        assert api.get("/api/live/m1/events").status_code == 401
+        answer = api.get(f"/api/live/m1/events?token={TOKEN}")
+        assert (answer.status_code, answer.json()["error"]["code"]) == (404, "live_not_started")
+        assert not stopped.is_set()
+    assert stopped.is_set()
