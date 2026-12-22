@@ -191,8 +191,9 @@ def files_of(dsc: str) -> list[tuple[str, str]]:
 def collect_ubuntu(packages: Iterable[tuple[str, str]], out: Path) -> None:
     def collect(package: tuple[str, str]) -> None:
         source, version = package
+        # The page has the epoch in its address, and the files do not have it in their names.
         plain = version.partition(":")[2] or version
-        base, folder = f"{LAUNCHPAD}/{source}/{plain}", out / f"{source}_{plain}"
+        base, folder = f"{LAUNCHPAD}/{source}/{version}", out / f"{source}_{plain}"
         dsc = fetch([base], f"{source}_{plain}.dsc", None, folder)
         for name, sha256 in files_of(dsc.read_text(encoding="utf-8", errors="replace")):
             fetch([base], name, sha256, folder)
