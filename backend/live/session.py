@@ -22,7 +22,7 @@ from opencc_purepy import OpenCC
 from backend.core.errors import AppError
 from backend.core.model import LiveCaption, MeetingId, Track
 from backend.live.audio import Samples
-from backend.live.segmenter import Rules, Segmenter, SpeechScore, Stretch
+from backend.live.segmenter import Segmenter, SpeechScore, Stretch
 from backend.live.server import EngineLost
 from backend.live.tail import PcmTail
 
@@ -86,8 +86,14 @@ class _Waiting:
 
 class LiveSession:
     def __init__(
-        self, meeting_id: MeetingId, folder: Path, ears: Ears, rules: Rules | None = None
+        self,
+        meeting_id: MeetingId,
+        folder: Path,
+        ears: Ears,
+        on_end: Callable[[], None] = lambda: None,
     ) -> None:
+        """`on_end` is called once, when the speech program of a session that began is gone."""
+        self._on_end = on_end
         self.meeting_id = meeting_id
         self.key = secrets.token_hex(4)
         self.error: AppError | None = None
@@ -95,13 +101,14 @@ class LiveSession:
         self._tracks: list[tuple[Track, PcmTail, Segmenter]] = []
         for track in (Track.MIC, Track.SYSTEM):
             tail = PcmTail(folder / f"{track}.pcm", newest_ms=CATCH_UP_MS)
-            cutter = Segmenter(ears.new_score(), rules, start_ms=tail.start_ms)
+            cutter = Segmenter(ears.new_score(), start_ms=tail.start_ms)
             self._tracks.append((track, tail, cutter))
         self._waiting = _Waiting()
         self._sent: list[LiveCaption] = []
         self._newest: dict[str, int] = {}
         self._loaded = threading.Event()
         self._stop = threading.Event()
+        self._drain_s = DRAIN_LIMIT_S
         self._thread = threading.Thread(target=self._run, name="live-captions", daemon=True)
 
     @property
@@ -118,8 +125,10 @@ class LiveSession:
         if self.error is not None:
             raise self.error
 
-    def stop(self) -> None:
-        """Captions what is left, then ends the speech program. Returns when it is gone."""
+    def stop(self, drain_s: float = DRAIN_LIMIT_S) -> None:
+        """Captions what is left, for at most `drain_s`, then ends the speech program. Returns
+        when it is gone."""
+        self._drain_s = drain_s
         self._stop.set()
         if not self._loaded.is_set():
             self._engine.close()
@@ -151,13 +160,14 @@ class LiveSession:
             self.error = _lost()
         finally:
             self._engine.close()
+            self._on_end()
 
     def _listen(self) -> None:
         give_up_at: float | None = None
         while True:
             stopping = self._stop.is_set()
             if stopping and give_up_at is None:
-                give_up_at = time.monotonic() + DRAIN_LIMIT_S
+                give_up_at = time.monotonic() + self._drain_s
             more = self._read(stopping)
             taken = self._waiting.take()
             if taken is not None and (taken[1].final or not stopping):
@@ -168,7 +178,7 @@ class LiveSession:
                 self._engine.start()
             elif not more:
                 self._stop.wait(POLL_S)
-            if give_up_at is not None and time.monotonic() > give_up_at:
+            if give_up_at is not None and time.monotonic() >= give_up_at:
                 log.warning("stopped with %d stretches not captioned", len(self._waiting))
                 return
 

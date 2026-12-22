@@ -22,7 +22,8 @@ class App:
         self.folder = folder
         self.engines: list[FakeEngine] = []
         self.next_engine = FakeEngine()
-        self.live = LiveCaptions(lambda meeting: folder / meeting, self._ears)
+        self.gate = threading.Lock()
+        self.live = LiveCaptions(lambda meeting: folder / meeting, self._ears, self.gate)
         app = FastAPI()
         app.include_router(router(self.live))
         app.add_exception_handler(AppError, _answer)
@@ -62,11 +63,11 @@ def app(tmp_path: Path) -> App:
 
 def test_a_session_from_start_to_stop(app: App) -> None:
     assert app.http.post("/api/live/m1/start").status_code == 200
-    assert app.live.active
+    assert app.gate.locked()
     app.say("m1")
     append(app.folder / "m1" / "mic.pcm", speech(900, 6000))
     assert app.http.post("/api/live/m1/stop").status_code == 200
-    assert not app.live.active
+    assert not app.gate.locked()
     assert app.engines[0].closed.is_set()
     *captions, done = app.events("m1")
     assert [(c["event"], c["data"]["text"], c["data"]["final"]) for c in captions] == [
@@ -109,10 +110,33 @@ def test_only_one_session_at_a_time(app: App) -> None:
         refused = app.http.post(f"/api/live/{meeting}/start")
         assert (refused.status_code, refused.json()["error"]["code"]) == (409, "live_busy")
     app.http.post("/api/live/m2/stop")
-    assert app.live.active
+    assert app.gate.locked()
     app.http.post("/api/live/m1/stop")
     assert app.http.post("/api/live/m2/start").status_code == 200
     app.http.post("/api/live/m2/stop")
+
+
+def test_no_session_while_another_part_has_a_model_loaded(app: App) -> None:
+    with app.gate:
+        refused = app.http.post("/api/live/m1/start")
+        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "model_busy")
+    assert app.http.post("/api/live/m1/start").status_code == 200
+    app.http.post("/api/live/m1/stop")
+
+
+def test_a_backend_that_ends_does_not_wait_for_the_captions_that_are_left(app: App) -> None:
+    app.http.post("/api/live/m1/start")
+    engine = app.engines[0]
+    engine.gate.clear()
+    for _ in range(20):
+        app.say("m1")
+    assert engine.asked.wait(5)
+    ending = threading.Thread(target=app.live.shutdown)
+    ending.start()
+    engine.gate.set()
+    ending.join(5)
+    assert not ending.is_alive() and not app.gate.locked()
+    assert len(engine.heard) < 20
 
 
 def test_a_failed_start_says_why_and_leaves_room_for_the_next(app: App) -> None:
@@ -127,7 +151,7 @@ def test_a_reader_is_told_when_the_captions_break(app: App) -> None:
     app.http.post("/api/live/m1/start")
     app.engines[0].failures = 1000
     app.say("m1")
-    wait_for(lambda: not app.live.active)
+    wait_for(lambda: not app.gate.locked())
     (failed,) = app.events("m1")
     assert (failed["event"], failed["data"]["code"]) == ("failed", "live_engine_lost")
 
@@ -137,10 +161,10 @@ def test_a_stop_while_the_model_loads_does_not_wait_for_it(app: App) -> None:
     engine.load = lambda: _wait_until_closed(engine)
     starting = threading.Thread(target=lambda: app.http.post("/api/live/m1/start"))
     starting.start()
-    wait_for(lambda: app.live.active)
+    wait_for(app.gate.locked)
     assert app.http.post("/api/live/m1/stop").status_code == 200
     starting.join(5)
-    assert not starting.is_alive() and not app.live.active
+    assert not starting.is_alive() and not app.gate.locked()
 
 
 def test_events_of_a_meeting_without_captions_are_an_error(app: App) -> None:

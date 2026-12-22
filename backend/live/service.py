@@ -33,23 +33,37 @@ class LiveCaptions:
     """The one live session this computer has at a time. The last one stays readable after it
     ends, until the next begins."""
 
-    def __init__(self, meeting_folder: Callable[[MeetingId], Path], ears: Callable[[], Ears]):
+    def __init__(
+        self,
+        meeting_folder: Callable[[MeetingId], Path],
+        ears: Callable[[], Ears],
+        model_gate: threading.Lock,
+    ) -> None:
+        """`model_gate` is held by whoever has a model loaded, here from the start of a session
+        until its speech program is gone."""
         self._meeting_folder = meeting_folder
         self._ears = ears
+        self._gate = model_gate
         self._session: LiveSession | None = None
         self._lock = threading.Lock()
 
-    @property
-    def active(self) -> bool:
-        """Whether a speech program is loaded or loading. No other model may start then."""
-        return self._session is not None and not self._session.ended
-
     def start(self, meeting_id: MeetingId) -> None:
+        """Returns when the model is loaded. Until then the recording already goes on, and what
+        it holds by then is captioned."""
         with self._lock:
-            if self.active:
+            if self._session is not None and not self._session.ended:
                 raise AppError("live_busy", "已經有一場會議正在顯示即時字幕。", status=409)
-            session = LiveSession(meeting_id, self._meeting_folder(meeting_id), self._ears())
-            session.begin()
+            if not self._gate.acquire(blocking=False):
+                raise AppError(
+                    "model_busy", "電腦正在處理會議，完成後才能開始即時字幕。", status=409
+                )
+            try:
+                folder = self._meeting_folder(meeting_id)
+                session = LiveSession(meeting_id, folder, self._ears(), self._gate.release)
+                session.begin()
+            except BaseException:
+                self._gate.release()
+                raise
             self._session = session
         session.wait_until_loaded()
 
@@ -58,6 +72,11 @@ class LiveCaptions:
         session = self._session
         if session is not None and session.meeting_id == meeting_id:
             session.stop()
+
+    def shutdown(self) -> None:
+        """For when the backend ends: leaves what is not captioned yet."""
+        if self._session is not None:
+            self._session.stop(drain_s=0)
 
     def session(self, meeting_id: MeetingId) -> LiveSession:
         session = self._session
