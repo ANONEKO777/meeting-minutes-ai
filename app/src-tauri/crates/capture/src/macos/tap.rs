@@ -170,14 +170,16 @@ struct Tap {
 impl Tap {
     fn create(functions: &'static TapFunctions, tapped: &Tapped) -> Result<Self, CaptureError> {
         let description = CATapDescription::alloc();
+        // Stereo, because a mono tap averages over all channels of the output device. On one with
+        // 16 channels a call that plays on the front pair would be eight times too quiet.
         let description = unsafe {
             match tapped {
-                Tapped::WholeComputer => CATapDescription::initMonoGlobalTapButExcludeProcesses(
+                Tapped::WholeComputer => CATapDescription::initStereoGlobalTapButExcludeProcesses(
                     description,
                     &NSArray::new(),
                 ),
                 Tapped::App { processes, .. } => {
-                    CATapDescription::initMonoMixdownOfProcesses(description, &numbers(processes))
+                    CATapDescription::initStereoMixdownOfProcesses(description, &numbers(processes))
                 }
             }
         };

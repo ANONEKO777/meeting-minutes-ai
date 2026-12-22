@@ -3,6 +3,8 @@
 //! run when asked for:
 //!
 //! `cargo test --lib tap_test -- --ignored --test-threads=1 --nocapture`
+//!
+//! On 2026-12-22 they ran on a hosted `macos-15` runner that had been given the permission.
 
 use std::{
     f64::consts::TAU,
@@ -14,9 +16,15 @@ use std::{
     time::Duration,
 };
 
+use objc2_core_audio::{
+    kAudioDevicePropertyDeviceUID, kAudioHardwarePropertyDefaultInputDevice,
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices,
+    kAudioObjectPropertyScopeGlobal,
+};
+
 use super::*;
 use crate::{
-    Config, SystemSource, Track,
+    Config, Event, SystemSource, Track,
     platform::{Health, Packet, Source, Timing},
 };
 
@@ -121,6 +129,7 @@ fn expect(sounds: &[Sound], hertz: f64, heard: &[Time]) {
     for (sound, heard) in sounds.iter().zip(heard) {
         assert!((sound.seconds - BURST_SECONDS).abs() < 0.02);
         assert!(sound.start.seconds_since(*heard).abs() < 0.05);
+        assert!((sound.amplitude(hertz) - AMPLITUDE).abs() < 0.01);
     }
 }
 
@@ -205,9 +214,66 @@ fn one_app_is_heard_through_its_helpers_and_nothing_else() {
     assert!(outsider < 0.001);
 }
 
+/// A virtual device that plays into its own microphone. `brew install --cask blackhole-2ch
+/// blackhole-16ch` adds both.
+const LOOPBACK: &str = "BlackHole2ch_UID";
+const OTHER_LOOPBACK: &str = "BlackHole16ch_UID";
+
+/// Makes a device the default for sound in and out.
+fn use_device(uid: &str) {
+    let devices = hal::get_objects(
+        hal::SYSTEM,
+        kAudioHardwarePropertyDevices,
+        kAudioObjectPropertyScopeGlobal,
+    );
+    let device = devices
+        .unwrap()
+        .into_iter()
+        .find(|device| hal::get_text(*device, kAudioDevicePropertyDeviceUID).unwrap() == uid)
+        .unwrap();
+    for default in [
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioHardwarePropertyDefaultOutputDevice,
+    ] {
+        hal::set(hal::SYSTEM, default, device).unwrap();
+    }
+}
+
+fn read(folder: &Path, track: Track) -> Packet {
+    let bytes = fs::read(folder.join(track.file_name())).unwrap();
+    Packet {
+        time: Time(0),
+        timing: Timing::Device,
+        rate: crate::SAMPLE_RATE,
+        samples: bytes
+            .as_chunks()
+            .0
+            .iter()
+            .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
+            .collect(),
+    }
+}
+
+fn wait_for_connections(session: &crate::Session, count: usize) {
+    let mut names = Vec::new();
+    for _ in 0..100 {
+        names.extend(session.events().into_iter().map(|event| match event {
+            Event::Connected { name, .. } => name,
+            other => panic!("{other:?}"),
+        }));
+        if names.len() == count {
+            println!("connected to {names:?}");
+            return;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    panic!("only {names:?}");
+}
+
 #[test]
-#[ignore = "needs a virtual device that plays into its own microphone, as the default for both"]
-fn both_tracks_of_a_recording_line_up() {
+#[ignore = "needs two BlackHole devices, and changes the default device to them"]
+fn both_tracks_line_up_and_follow_the_default_devices() {
+    use_device(LOOPBACK);
     let folder = tempfile::tempdir().unwrap();
     let session = crate::start(Config {
         folder: folder.path().into(),
@@ -217,33 +283,70 @@ fn both_tracks_of_a_recording_line_up() {
         }),
     })
     .unwrap();
-    let heard = bursts(play(&player(), &["tone", "440", "3"]));
+    wait_for_connections(&session, 2);
+    bursts(play(&player(), &["tone", "440", "2"]));
+    use_device(OTHER_LOOPBACK);
+    wait_for_connections(&session, 2);
+    bursts(play(&player(), &["tone", "440", "2"]));
     sleep(Duration::from_millis(300));
     let summary = session.stop();
-    assert!(summary.failure.is_none(), "{summary:?}");
     println!("{summary:?}");
+    assert!(summary.failure.is_none());
 
-    let [mic, system] = [Track::Mic, Track::System].map(|track| {
-        let bytes = fs::read(folder.path().join(track.file_name())).unwrap();
-        sounds([Packet {
-            time: Time(0),
-            timing: Timing::Device,
-            rate: crate::SAMPLE_RATE,
-            samples: bytes
-                .as_chunks()
-                .0
-                .iter()
-                .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
-                .collect(),
-        }])
-    });
-    assert_eq!((mic.len(), system.len()), (heard.len(), heard.len()));
+    let [mic, system] =
+        [Track::Mic, Track::System].map(|track| sounds([read(folder.path(), track)]));
     for (mic, system) in mic.iter().zip(&system) {
-        let apart = system.start.seconds_since(mic.start);
         println!(
-            "the computer's track is {:+.2} ms from the microphone's",
-            apart * 1e3
+            "microphone {:.3} for {:.3} s, computer {:.3} for {:.3} s and {:+.2} ms later",
+            mic.amplitude(440.0),
+            mic.seconds,
+            system.amplitude(440.0),
+            system.seconds,
+            system.start.seconds_since(mic.start) * 1e3,
         );
-        assert!(apart.abs() < 0.05);
     }
+    assert_eq!((mic.len(), system.len()), (4, 4));
+    for (mic, system) in mic.iter().zip(&system) {
+        assert!(system.start.seconds_since(mic.start).abs() < 0.05);
+        assert!((system.amplitude(440.0) - AMPLITUDE).abs() < 0.01);
+    }
+}
+
+#[test]
+#[ignore = "needs two BlackHole devices, and changes the default device to them"]
+fn a_new_default_output_in_the_middle_of_a_sentence_costs_little() {
+    use_device(LOOPBACK);
+    let folder = tempfile::tempdir().unwrap();
+    let session = crate::start(Config {
+        folder: folder.path().into(),
+        microphone: None,
+        system: Some(SystemSource::Output {
+            id: DEFAULT_DEVICE.into(),
+        }),
+    })
+    .unwrap();
+    wait_for_connections(&session, 1);
+    let playing = play(&player(), &["tone", "440", "1"]);
+    sleep(Duration::from_millis(800));
+    use_device(OTHER_LOOPBACK);
+    wait_for_connections(&session, 1);
+    bursts(playing);
+    session.stop();
+
+    let samples = read(folder.path(), Track::System).samples;
+    let first = samples
+        .iter()
+        .position(|sample| sample.abs() > 0.1)
+        .unwrap();
+    let last = samples
+        .iter()
+        .rposition(|sample| sample.abs() > 0.1)
+        .unwrap();
+    let silent = samples[first..last]
+        .split(|sample| sample.abs() > 0.001)
+        .map(<[f32]>::len)
+        .max()
+        .unwrap();
+    println!("{} ms were silent", silent / 16);
+    assert!(silent / 16 < 500);
 }

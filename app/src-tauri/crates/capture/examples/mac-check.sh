@@ -33,11 +33,13 @@ fi
 
 output=$(mktemp)
 open -W -n --stdout "$output" --stderr "$output" "$app" --args "$@" &
+opened=$!
 tail -f "$output" &
 shown=$!
-wait %1 || true
+wait "$opened" || true
 sleep 1
 kill "$shown"
+wait "$shown" 2>/dev/null || true
 folder=$(sed -n 's/^錄音檔：//p' "$output")
 rm -f "$output"
 if [ -n "$folder" ]; then
