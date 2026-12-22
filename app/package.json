@@ -1,0 +1,8 @@
+{
+  "name": "ci-stand-in",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "devDependencies": { "@types/node": "^24.0.0", "typescript": "^7.0.2", "vite": "^8.3.6", "vitest": "^3.2.7" }
+}
