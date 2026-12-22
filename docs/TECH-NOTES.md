@@ -48,7 +48,7 @@
 
 1. **會議語言**：純中文與中英夾雜都有可能，日文先不考慮。
 2. **錄音來源**：現成錄音檔，**以及**錄製電腦內的聲音（線上會議用 Teams、QQ、Discord 等）。所以 §3.1 的音訊擷取不是第二階段的選配，要納入規劃。是否第一版就做，要看 M0 之後的排程。
-3. **人數**：常常多人，使用者的團隊有六個人。Sortformer 的上限是四位說話者，不能用。
+3. **人數**：常常多人，使用者的團隊有六個人。舊版 Sortformer 的上限是四位說話者，不能用。量測後採用上限八位的 Nemotron-3-Diarization（`docs/m0/diarization.md`）。
 4. **即時**：要即時字幕，也要點字幕跳到錄音位置。即時階段只跑辨識這一個模型程序，用音軌分「我方」（麥克風）與「對方」（系統聲音）；逐人的說話者標示在會後完整處理時才做（`docs/SPEC.md` §1）。
 5. **授權**：維持 AGPL-3.0-or-later，與字幕專案一致。
 6. **對象**：要給別人安裝，Windows、macOS、Linux 都要支援（使用者於 2026-12-22 補充），要有 GitHub 線上更新。做法參考字幕專案：Tauri updater 外掛、GitHub Releases 的 `latest.json`、簽章金鑰放在 GitHub 的 `release` 環境（見字幕專案的 `docs/RELEASE-KEY.zh-TW.md`）。新專案要自己的簽章金鑰與 GitHub 儲存庫，不共用字幕專案的。
@@ -99,7 +99,7 @@
 | --- | --- | --- |
 | **sherpa-onnx** | 用 pyannote-3.0 切分模型 + 說話者嵌入模型（3D-Speaker、NeMo、WeSpeaker）+ 分群。原生 ONNX，不需要 Python、PyTorch 或 GPU。有 Python、Rust（`sherpa-rs`）、Node.js 的介面。要求 16 kHz 輸入 | [網路] |
 | **pyannote community-1** | 權重 CC-BY-4.0，商用要標註來源；要在 Hugging Face 接受條件並用權杖下載（是存取門檻，不是授權限制）。一份第三方基準測試中，它估計人數最準，但 DER 在西班牙文與英文都是最差，真實對話約 15% 到 23% | [網路]，該基準網站自己也賣服務 |
-| **NVIDIA Sortformer** | 容量**四位說話者**，人多的會議會出問題。串流與離線模式的差距在 0.5 個百分點內 | [網路] |
+| **NVIDIA Sortformer** | 舊版容量**四位說話者**，人多的會議會出問題。2026-09-23 的 Nemotron-3-Diarization 屬於同一類，容量八位，是採用的模型。串流與離線模式的差距在 0.5 個百分點內 | [網路] |
 | WhisperX | 組合 Whisper + wav2vec2 對齊 + pyannote。官方說明承認**重疊說話處理不好** | [網路] |
 | whisper.cpp 的 tinydiarize | 搜尋沒找到可靠資料 | 未知 |
 
