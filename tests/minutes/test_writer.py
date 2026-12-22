@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import threading
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from backend.core.errors import AppError
+from backend.core.model import (
+    ActionItem,
+    ActionStatus,
+    Chapter,
+    ItemId,
+    Minutes,
+    Note,
+    Origin,
+    SpeakerId,
+    Transcript,
+    UtteranceId,
+)
+from backend.core.ports import Cancelled
+from backend.minutes.writer import GAP_TITLE, Limits, write_minutes
+from tests.minutes.fakes import FakeModel, decision, matters, meeting, notes, task
+
+ONE_BLOCK = Limits(block_tokens=2000, overlap_tokens=100)
+LINE_BLOCKS = Limits(block_tokens=30, overlap_tokens=5)
+"""So small that every utterance of these tests is a block of its own."""
+
+
+def write(
+    transcript: Transcript,
+    model: FakeModel,
+    keep: Minutes | None = None,
+    limits: Limits = ONE_BLOCK,
+) -> Minutes:
+    return write_minutes(
+        transcript,
+        model,
+        keep=keep,
+        progress=lambda fraction: None,
+        cancel=threading.Event(),
+        limits=limits,
+    )
+
+
+def kept(**parts: Any) -> Minutes:
+    empty = Minutes("舊摘要", Origin.MODEL, (), (), (), (), ())
+    return replace(empty, **parts)
+
+
+PLAN = meeting(
+    ("s1", "API 文件下週三前要給測試組。"),
+    ("s2", "好，文件我來寫。"),
+    ("s1", "伺服器就用新竹那台。"),
+    ("s3", "公告請 Kevin 改，他今天沒來。"),
+)
+
+
+def test_items_point_at_the_utterances_the_model_named() -> None:
+    model = FakeModel(
+        [
+            matters(
+                [decision("伺服器用新竹那台", 3)],
+                [task("寫 API 文件", 1, 2, owner="志豪", due="下週三")],
+            )
+        ]
+    )
+    minutes = write(PLAN, model)
+    assert [(d.text, d.evidence) for d in minutes.decisions] == [("伺服器用新竹那台", ("u3",))]
+    (item,) = minutes.action_items
+    assert (item.text, item.owner, item.owner_text, item.due, item.evidence) == (
+        "寫 API 文件",
+        "s2",
+        None,
+        "下週三",
+        ("u1", "u2"),
+    )
+    assert item.origin is Origin.MODEL
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [(), (0,), (99,), (2,)],
+    ids=["none", "zero", "past the end", "a line about something else"],
+)
+def test_a_decision_the_transcript_does_not_support_is_dropped(evidence: tuple[int, ...]) -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", *evidence)])])
+    assert write(PLAN, model).decisions == ()
+
+
+def test_a_decision_with_a_quote_nobody_said_is_dropped() -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 3, quote="我們決定改用雲端主機")])])
+    assert write(PLAN, model).decisions == ()
+
+
+def test_the_quote_corrects_a_wrong_line_number() -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 1, quote="伺服器就用新竹那台")])])
+    (only,) = write(PLAN, model).decisions
+    assert "u3" in only.evidence
+
+
+@pytest.mark.parametrize("status", ["還沒決定", "被否決", "後來改掉"])
+def test_only_settled_decisions_are_kept(status: str) -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 3, status=status)])])
+    assert write(PLAN, model).decisions == ()
+
+
+@pytest.mark.parametrize("status", ["推掉", "開玩笑", "沒人接"])
+def test_only_accepted_tasks_are_kept(status: str) -> None:
+    model = FakeModel([matters(tasks=[task("寫 API 文件", 2, owner="志豪", status=status)])])
+    assert write(PLAN, model).action_items == ()
+
+
+def test_a_task_listed_among_the_decisions_is_only_a_task() -> None:
+    model = FakeModel(
+        [matters([decision("志豪寫 API 文件", 2)], [task("寫 API 文件", 2, owner="志豪")])]
+    )
+    minutes = write(PLAN, model)
+    assert minutes.decisions == ()
+    assert len(minutes.action_items) == 1
+
+
+def test_an_answer_that_says_this_also_points_at_what_it_is_about() -> None:
+    transcript = meeting(("s2", "舊的工單要不要搬？"), ("s1", "這個先放著，下次再討論。"))
+    model = FakeModel(notes=[notes(("工單", [("舊的工單", [1])]), questions=[("工單搬移", [2])])])
+    (question,) = write(transcript, model).open_questions
+    assert question.evidence == ("u1", "u2")
+
+
+@pytest.mark.parametrize(
+    ("said", "owner", "owner_text"),
+    [
+        ("志豪", "s2", None),
+        ("雅婷", "s3", None),
+        ("Kevin", None, "Kevin"),
+        ("王大明", None, None),
+        ("不明", None, None),
+        (None, None, None),
+    ],
+    ids=["a speaker", "part of a name", "not present", "nobody said it", "unknown", "nobody"],
+)
+def test_an_owner_is_a_speaker_or_somebody_who_was_named(
+    said: str | None, owner: str | None, owner_text: str | None
+) -> None:
+    model = FakeModel([matters(tasks=[task("改公告", 4, owner=said)])])
+    (item,) = write(PLAN, model).action_items
+    assert (item.owner, item.owner_text) == (owner, owner_text)
+
+
+def test_a_due_nobody_said_is_left_empty() -> None:
+    model = FakeModel([matters(tasks=[task("寫 API 文件", 1, 2, due="2026-12-30")])])
+    (item,) = write(PLAN, model).action_items
+    assert item.due is None
+
+
+def test_a_due_from_a_line_outside_the_evidence_is_left_empty() -> None:
+    model = FakeModel([matters(tasks=[task("寫 API 文件", 2, due="下週三")])])
+    (item,) = write(PLAN, model).action_items
+    assert item.due is None
+
+
+def test_a_reply_that_repeats_itself_gives_each_task_once() -> None:
+    looped = [task("寫 API 文件", 2, owner="志豪"), task("改公告", 4, owner="Kevin")] * 5
+    model = FakeModel([matters(tasks=looped)])
+    assert [item.text for item in write(PLAN, model).action_items] == ["寫 API 文件", "改公告"]
+
+
+def test_a_bad_reply_is_asked_again() -> None:
+    good = matters([decision("伺服器用新竹那台", 3)])
+    minutes = write(PLAN, FakeModel(["{ 壞掉", {"decisions": []}, good]))
+    assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
+
+
+def test_a_block_that_keeps_failing_is_shown_and_the_others_stay() -> None:
+    transcript = meeting(
+        ("s1", "第一件事，招牌換成藍色的那一款，大家都同意了。"),
+        ("s2", "第二件事，倉庫的鑰匙放在櫃台的抽屜裡面。"),
+    )
+    good = matters([decision("招牌換成藍色", 1)])
+    topic = notes(("招牌", [("招牌換成藍色", [1])]))
+    model = FakeModel([good, "壞"], [topic, "壞"])
+    minutes = write(transcript, model, limits=LINE_BLOCKS)
+    assert [d.text for d in minutes.decisions] == ["招牌換成藍色"]
+    assert [(c.title, c.start_ms, c.end_ms) for c in minutes.chapters] == [
+        ("招牌", 0, 10_000),
+        (GAP_TITLE, 10_000, 20_000),
+    ]
+    assert "00:10 到 00:20" in minutes.summary
+
+
+def test_no_usable_reply_at_all_is_a_failure() -> None:
+    with pytest.raises(AppError) as failure:
+        write(PLAN, FakeModel(["壞"], ["壞"]))
+    assert failure.value.code == "minutes_failed"
+
+
+REVERSED = meeting(
+    ("s1", "活動就訂六月一號開始，大家沒有意見吧。"),
+    ("s2", "活動改成六月三號開始，一號那天不能出貨。"),
+)
+
+
+def test_a_later_decision_replaces_the_earlier_one_and_says_so() -> None:
+    model = FakeModel(
+        [
+            matters([decision("活動六月一號開始", 1)]),
+            matters([decision("活動改成六月三號開始", 1)]),
+        ],
+        relation=lambda earlier, later: "後者改掉前者",
+    )
+    (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
+    assert only.text.startswith("活動改成六月三號開始")
+    assert "活動六月一號開始" in only.text
+    assert only.evidence == ("u1", "u2")
+
+
+def test_a_repeated_decision_is_one_with_all_evidence() -> None:
+    model = FakeModel(
+        [
+            matters([decision("活動六月一號開始", 1)]),
+            matters([decision("活動訂在六月開始", 1)]),
+        ],
+        relation=lambda earlier, later: "同一件事",
+    )
+    (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
+    assert only.text == "活動訂在六月開始"
+    assert only.evidence == ("u1", "u2")
+
+
+def test_the_same_words_for_two_people_stay_two_tasks() -> None:
+    transcript = meeting(("s1", "我寫週報。"), ("s2", "我也寫週報。"))
+    model = FakeModel(
+        [matters(tasks=[task("寫週報", 1, owner="美玲"), task("寫週報", 2, owner="志豪")])],
+        relation=lambda earlier, later: "同一件事",
+    )
+    assert [item.owner for item in write(transcript, model).action_items] == ["s1", "s2"]
+
+
+def test_a_task_called_off_later_is_gone() -> None:
+    transcript = meeting(
+        ("s3", "越南文的翻譯我去找翻譯社處理。"),
+        ("s1", "越南文的翻譯不用找了，這件事取消。"),
+    )
+    model = FakeModel(
+        [
+            matters(tasks=[task("找翻譯社翻譯越南文", 1, owner="林雅婷")]),
+            matters(withdrawn=[{"evidence": [1], "text": "越南文的翻譯取消"}]),
+        ],
+        relation=lambda earlier, later: "後者取消前者",
+    )
+    assert write(transcript, model, limits=LINE_BLOCKS).action_items == ()
+
+
+BY_HAND = ActionItem(
+    ItemId("i1"),
+    "志豪寫 API 文件初稿",
+    SpeakerId("s2"),
+    None,
+    "下週二",
+    ActionStatus.DONE,
+    (UtteranceId("u2"),),
+    Origin.USER,
+)
+
+
+def test_what_the_person_wrote_stays_and_is_not_repeated() -> None:
+    model = FakeModel(
+        [
+            matters(
+                tasks=[
+                    task("寫 API 文件", 1, 2, owner="志豪"),
+                    task("改公告", 4, owner="Kevin"),
+                ]
+            )
+        ],
+        relation=lambda earlier, later: "同一件事",
+    )
+    minutes = write(PLAN, model, kept(action_items=(BY_HAND,)))
+    assert minutes.action_items[0] == BY_HAND
+    assert [item.text for item in minutes.action_items] == ["志豪寫 API 文件初稿", "改公告"]
+    ids = [item.id for item in minutes.action_items]
+    assert len(set(ids)) == 2
+
+
+@pytest.mark.parametrize(
+    ("line", "texts"),
+    [(3, ["伺服器用台南那台"]), (1, ["伺服器用台南那台", "伺服器用新竹那台"])],
+    ids=["the person put this line right", "said elsewhere in the meeting"],
+)
+def test_a_correction_by_hand_is_not_undone(line: int, texts: list[str]) -> None:
+    by_hand = Note(ItemId("i6"), "伺服器用台南那台", (UtteranceId(f"u{line}"),), Origin.USER)
+    model = FakeModel(
+        [matters([decision("伺服器用新竹那台", 3)])],
+        relation=lambda earlier, later: "後者改掉前者",
+    )
+    assert [d.text for d in write(PLAN, model, kept(decisions=(by_hand,))).decisions] == texts
+
+
+def test_items_the_model_wrote_last_time_are_not_kept() -> None:
+    old = Note(ItemId("i5"), "舊的決議", (UtteranceId("u1"),), Origin.MODEL)
+    by_hand = Note(ItemId("i6"), "午餐由公司出錢", (), Origin.USER)
+    minutes = write(PLAN, FakeModel(), kept(decisions=(old, by_hand)))
+    assert minutes.decisions == (by_hand,)
+
+
+def test_a_point_the_person_wrote_stays_in_the_chapter_of_its_time() -> None:
+    point = Note(ItemId("i2"), "Kevin 是行銷部的", (UtteranceId("u4"),), Origin.USER)
+    old = Chapter(ItemId("i1"), "舊標題", 30_000, 40_000, (point,))
+    topics = notes(("文件", [("API 文件給測試組", [1])]), ("公告", [("公告請 Kevin 改", [4])]))
+    minutes = write(PLAN, FakeModel(notes=[topics]), kept(chapters=(old,)))
+    assert [chapter.title for chapter in minutes.chapters] == ["文件", "公告"]
+    assert point in minutes.chapters[1].points
+
+
+def test_a_summary_the_person_wrote_stays() -> None:
+    model = FakeModel(summary=["模型的摘要。"])
+    keep = kept(summary="我自己寫的。", summary_origin=Origin.USER)
+    minutes = write(PLAN, model, keep)
+    assert (minutes.summary, minutes.summary_origin) == ("我自己寫的。", Origin.USER)
+
+
+def test_the_summary_is_written_from_checked_items_only() -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 3), decision("買三台印表機", 99)])])
+    write(PLAN, model)
+    assert "伺服器用新竹那台" in model.summary_records[0]
+    assert "印表機" not in model.summary_records[0]
+
+
+def test_a_summary_with_a_figure_that_no_item_holds_is_never_shown() -> None:
+    model = FakeModel([matters([decision("伺服器用新竹那台", 3)])], summary=["預算是 500 萬。"])
+    summary = write(PLAN, model).summary
+    assert "500" not in summary
+    assert "伺服器用新竹那台" in summary
+
+
+def test_terms_are_counted_in_the_transcript() -> None:
+    topics = notes(("文件", [("API 文件給測試組", [1])]), terms=["api", "Kubernetes"])
+    transcript = meeting(("s1", "API 文件給測試組。"), ("s2", "API 跟 api 閘道都要寫。"))
+    (term,) = write(transcript, FakeModel(notes=[topics])).terms
+    assert (term.count, term.first) == (3, "u1")
+
+
+def test_simplified_and_mainland_words_are_rewritten_unless_somebody_said_them() -> None:
+    transcript = meeting(("s1", "伺服器的影片要換，用戶會看到。"))
+    model = FakeModel([matters([decision("服务器的視頻要換，用戶會看到", 1)])])
+    (only,) = write(transcript, model).decisions
+    assert only.text == "伺服器的影片要換，用戶會看到"
+
+
+def test_every_line_is_read_once_as_new() -> None:
+    transcript = meeting(
+        *[("s1", f"第{n}項的內容是編號{n}號的零件要重新檢查。") for n in range(40)]
+    )
+    model = FakeModel()
+    write(transcript, model, limits=Limits(block_tokens=200, overlap_tokens=60))
+    asked = [r.split("要整理的逐字稿：")[1] for r in model.requests if "action_items" in r]
+    assert len(asked) > 3
+    assert [sum(f"編號{n}號" in part for part in asked) for n in range(40)] == [1] * 40
+
+
+def test_progress_rises_to_one() -> None:
+    seen: list[float] = []
+    write_minutes(
+        PLAN,
+        FakeModel(),
+        keep=None,
+        progress=seen.append,
+        cancel=threading.Event(),
+        limits=ONE_BLOCK,
+    )
+    assert seen == sorted(seen)
+    assert seen[-1] == 1.0
+
+
+def test_cancel_between_two_requests_stops_the_run() -> None:
+    cancel = threading.Event()
+    with pytest.raises(Cancelled):
+        write_minutes(
+            PLAN,
+            FakeModel(),
+            keep=None,
+            progress=lambda fraction: cancel.set(),
+            cancel=cancel,
+            limits=ONE_BLOCK,
+        )
