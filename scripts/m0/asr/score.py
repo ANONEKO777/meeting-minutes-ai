@@ -1,6 +1,4 @@
-"""Character error rates of the runs, split by overlap, with paired intervals.
-
-    uv run python scripts/m0/asr/score.py whisper qwen tea --against qwen
+"""Character error rates of a run, split by overlap, with paired intervals. `report.py` prints them.
 
 A reference character is in the overlap part when, at its moment, somebody else is speaking too.
 The reference times utterances only, so a character's moment is its even share of its utterance.
@@ -10,14 +8,12 @@ the other. Recognised text that matches nothing is charged to the character it f
 
 from __future__ import annotations
 
-import argparse
 import random
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from align import Outcome, Piece, align
-from common import Heard, Window, load_heard, load_windows
+from common import Heard, Window, load_windows
 from normal import FILLERS, normal
 
 BLOCK_MS = 60_000
@@ -115,65 +111,23 @@ def rate(blocks: Sequence[Block], part: str) -> float:
     return count.errors / max(count.chars, 1)
 
 
-def paired(one: Sequence[Block], two: Sequence[Block], part: str, by_meeting: bool) -> str:
-    """The rate of `one` minus the rate of `two`, resampling minutes or whole meetings."""
-    pairs = [
-        (a.window, a.part(part).errors, b.part(part).errors, a.part(part).chars)
-        for a, b in zip(one, two, strict=True)
-    ]
-    groups: dict[str, list[tuple[int, int, int]]] = {}
-    for i, (window, a, b, n) in enumerate(pairs):
-        groups.setdefault(window if by_meeting else str(i), []).append((a, b, n))
-    units = [tuple(sum(column) for column in zip(*g, strict=True)) for g in groups.values()]
+def paired(
+    one: Sequence[Block], two: Sequence[Block], part: str, by_meeting: bool
+) -> tuple[float, float, float]:
+    """The rate of `one` minus the rate of `two` and its 95% interval, from resampling minutes or
+    whole meetings."""
+    groups: dict[str, list[tuple[int, int]]] = {}
+    for i, (a, b) in enumerate(zip(one, two, strict=True)):
+        errors = a.part(part).errors - b.part(part).errors
+        groups.setdefault(a.window if by_meeting else str(i), []).append(
+            (errors, a.part(part).chars)
+        )
+    units = [(sum(e for e, _ in g), sum(n for _, n in g)) for g in groups.values()]
     rng = random.Random(1)
     draws: list[float] = []
     for _ in range(DRAWS):
         pick = rng.choices(units, k=len(units))
-        draws.append(sum(a - b for a, b, _ in pick) / max(sum(n for _, _, n in pick), 1))
+        draws.append(sum(e for e, _ in pick) / max(sum(n for _, n in pick), 1))
     draws.sort()
-    middle = sum(a - b for a, b, _ in units) / max(sum(n for _, _, n in units), 1)
-    low, high = draws[DRAWS * 25 // 1000], draws[DRAWS * 975 // 1000]
-    better = sum(a < b for a, b, _ in units)
-    return f"{middle:+.2%} [{low:+.2%}, {high:+.2%}] lower in {better}/{len(units)}"
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("names", nargs="+")
-    parser.add_argument("--against")
-    parser.add_argument("--corpora", nargs="*", default=[])
-    options = parser.parse_args()
-    runs = {name: load_heard(name) for name in options.names}
-    shared = set[str].intersection(*(set(heard) for heard in runs.values()))
-    scores = {name: score(heard, shared, options.corpora) for name, heard in runs.items()}
-    inputs = list(next(iter(scores.values())))
-    print(f"{len(shared)} inputs that every run has: {' '.join(sorted(shared))}\n")
-    print("| input | run | chars | CER | sub | del | ins | single | overlap | clean utterances |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    for key in inputs:
-        for name, scored in scores.items():
-            blocks = scored[key]
-            n = total(blocks, "all")
-            shares = " | ".join(f"{v / n.chars:.1%}" for v in (n.replaced, n.left_out, n.added))
-            parts = " | ".join(f"{rate(blocks, p):.1%}" for p in ("single", "overlap", "clean"))
-            print(f"| {key} | {name} | {n.chars} | {n.errors / n.chars:.2%} | {shares} | {parts} |")
-        n = {p: total(scores[options.names[0]][key], p).chars for p in ("single", "overlap")}
-        print(f"  {key}: overlap holds {n['overlap'] / (n['overlap'] + n['single']):.1%} of it")
-    if options.against:
-        base = scores[options.against]
-        for key in inputs:
-            for name, scored in scores.items():
-                if name == options.against:
-                    continue
-                for part in ("all", "single", "overlap"):
-                    minutes = paired(scored[key], base[key], part, by_meeting=False)
-                    meetings = paired(scored[key], base[key], part, by_meeting=True)
-                    print(
-                        f"{key} {part}: {name} minus {options.against}: minutes {minutes}; "
-                        f"meetings {meetings}"
-                    )
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    middle = sum(e for e, _ in units) / max(sum(n for _, n in units), 1)
+    return middle, draws[DRAWS * 25 // 1000], draws[DRAWS * 975 // 1000]

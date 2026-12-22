@@ -28,6 +28,8 @@ OUT = WORK / "asr"
 INPUTS = OUT / "inputs"
 RUNS = OUT / "runs"
 TERMS = OUT / "terms.json"
+MORE = 10
+"""Exit code of a measuring script that kept some results and has others left."""
 
 Samples = NDArray[np.int16]
 

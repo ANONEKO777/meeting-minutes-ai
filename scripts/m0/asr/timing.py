@@ -1,6 +1,4 @@
-"""How well the times of a run place its words, given who really spoke when.
-
-    uv run python scripts/m0/asr/timing.py whisper qwen qwen-pause qwen-align
+"""How well the times of a run place its words, given who really spoke when. `report.py` prints it.
 
 The reference turns stand in for a perfect diarizer, so what is wrong here is the fault of the
 recogniser's times alone. Only characters it recognised correctly and that one person spoke alone
@@ -10,14 +8,12 @@ over the segment, which is the best an app could do with it.
 
 from __future__ import annotations
 
-import argparse
 import statistics
-import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from align import Piece, align
-from common import Heard, Timed, Window, load_heard, load_windows
+from common import Heard, Timed, Window
 from normal import normal_from
 from score import moment, overlapped, pieces_of
 
@@ -113,44 +109,7 @@ def _changes(before: Piece, after: Piece) -> bool:
 
 
 def spread_of(values: Sequence[float]) -> str:
+    if len(values) < 2:
+        return ""
     cuts = statistics.quantiles(values, n=20)
     return f"{cuts[9] / 1000:.2f} / {cuts[17] / 1000:.2f}"
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("names", nargs="+")
-    parser.add_argument("--corpora", nargs="*", default=[])
-    options = parser.parse_args()
-    print(
-        "| input | run | segments | length s p50 / p90 | hold 2+ people | start of a turn to the "
-        "nearest segment start, s p50 / p90 | first word against the reference, s p50 / p90 | "
-        "bias s | chars | wrong speaker, one label per segment | by the time of each character |"
-    )
-    print("|" + " --- |" * 11)
-    windows = load_windows(options.corpora)
-    for corpus_kind in sorted({f"{w.corpus}.{k}" for w in windows for k in w.kinds}):
-        corpus, kind = corpus_kind.split(".")
-        for name in options.names:
-            heard = load_heard(name)
-            tally = Tally()
-            for window in windows:
-                key = f"{window.id}.{kind}"
-                if window.corpus == corpus and key in heard:
-                    add(tally, window, heard[key])
-            if not tally.chars:
-                continue
-            count = len(tally.segment_ms)
-            print(
-                f"| {corpus_kind} | {name} | {count} | {spread_of(tally.segment_ms)} | "
-                f"{tally.crossing / count:.1%} | {spread_of(tally.edge_ms)} | "
-                f"{spread_of([abs(v) for v in tally.onset_ms])} | "
-                f"{statistics.median(tally.onset_ms) / 1000:+.2f} | {tally.chars} | "
-                f"{tally.wrong_by_segment / tally.chars:.1%} | "
-                f"{tally.wrong_by_char / tally.chars:.1%} |"
-            )
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

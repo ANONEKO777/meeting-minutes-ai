@@ -22,6 +22,7 @@ from typing import Any
 
 from chunks import PLANS, Chunk, speech_probs
 from common import (
+    MORE,
     OUT,
     RUNS,
     TERMS,
@@ -37,9 +38,6 @@ from common import (
 )
 from engines import CONFIGS, command, parse, run
 from normal import convert
-
-MORE = 10
-"""Exit code: some inputs are done and kept, others are left for the next call."""
 
 
 def cut(window: Window, kind: str, plan: str, folder: Path) -> list[tuple[str, Chunk]]:
@@ -69,6 +67,7 @@ def main() -> int:
     parser.add_argument("config", choices=CONFIGS)
     parser.add_argument("--terms", choices=("own", "own-tw", "other"))
     parser.add_argument("--at-once", type=int, default=2, help="inputs in one call")
+    parser.add_argument("--left", action="store_true", help="only say whether inputs are left")
     options = parser.parse_args()
     config = CONFIGS[options.config]
     windows = load_windows([options.corpus])
@@ -78,12 +77,14 @@ def main() -> int:
     heard: dict[str, list[Heard]] = load_heard(name) if path.exists() else {}
     kept: dict[str, Any] = read_json(path) if path.exists() else {"audio_ms": 0, "costs": []}
     left = [(w, k) for w in windows for k in w.kinds if f"{w.id}.{k}" not in heard]
+    if options.left or not left:
+        return MORE if left else 0
     now = left[: options.at_once]
     # One program for each term list, and one for all the inputs when there is none.
     groups = [[item] for item in now] if options.terms else [now]
     with tempfile.TemporaryDirectory(prefix="run-", dir=OUT) as raw_folder:
         folder = Path(raw_folder)
-        for group in groups if now else []:
+        for group in groups:
             pieces = [
                 (f"{w.id}.{k}", piece, chunk)
                 for w, k in group
