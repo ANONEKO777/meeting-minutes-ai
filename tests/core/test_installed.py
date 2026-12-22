@@ -13,6 +13,7 @@ from backend.manager.folders import Folders
 from backend.manager.hardware import Hardware
 from backend.manager.profiles import Role, select
 from backend.manager.resolve import Engine, resolve
+from backend.minutes.writer import LlamaMinutesWriter
 from tests.manager.test_resolve import MAC, NO_CARD, PC, REGISTRY, put
 
 
@@ -27,7 +28,7 @@ def test_a_run_uses_the_recogniser_that_suits_the_computer(
     for asset in select(hardware, REGISTRY).assets:
         put(asset, tmp_path)
 
-    assert isinstance(installed_ports(finder(tmp_path, hardware)).recognizer, recognizer)
+    assert isinstance(installed_ports(finder(tmp_path, hardware), tmp_path).recognizer, recognizer)
 
 
 @pytest.mark.parametrize(("hardware", "family"), [(PC, "qwen3"), (MAC, "whisper")])
@@ -46,5 +47,16 @@ def test_captions_run_the_model_of_the_transcript_in_crispasr(
 
 def test_a_run_without_its_models_says_which_to_download(tmp_path: Path) -> None:
     with pytest.raises(AppError) as missing:
-        installed_ports(finder(tmp_path, PC))
+        installed_ports(finder(tmp_path, PC), tmp_path)
     assert (missing.value.code, "Silero VAD" in missing.value.message) == ("engine_missing", True)
+
+
+def test_a_run_without_the_language_model_gives_a_transcript_and_no_minutes(tmp_path: Path) -> None:
+    language_model = select(PC, REGISTRY).stages[Role.LANGUAGE_MODEL].model
+    for asset in select(PC, REGISTRY).assets:
+        if asset is not language_model:
+            put(asset, tmp_path)
+    assert installed_ports(finder(tmp_path, PC), tmp_path).minutes is None
+
+    put(language_model, tmp_path)
+    assert isinstance(installed_ports(finder(tmp_path, PC), tmp_path).minutes, LlamaMinutesWriter)

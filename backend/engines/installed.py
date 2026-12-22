@@ -5,20 +5,43 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from backend.core.errors import AppError
 from backend.core.pipeline import Ports
+from backend.core.ports import MinutesWriter
 from backend.engines.settings import CrispAsrFiles, EngineSettings, WhisperCppFiles, build_ports
 from backend.live.service import LiveFiles
+from backend.llm.server import LlamaSetup
 from backend.manager.profiles import Role
 from backend.manager.registry import Device
 from backend.manager.resolve import Engine
+from backend.minutes.writer import LlamaMinutesWriter
 
 Find = Callable[[Role], Engine]
 """`resolve` of the model manager, for one data folder."""
 
 
-def installed_ports(find: Find) -> Ports:
-    """Raises `AppError` when a program or model that every run needs is not installed."""
-    return build_ports(_speech(find))
+def installed_ports(find: Find, logs: Path) -> Ports:
+    """Raises `AppError` when a program or model that every run needs is not installed. Without the
+    language model a run still gives a transcript, and skips the minutes."""
+    return build_ports(_speech(find), minutes=_minutes(find, logs))
+
+
+def _minutes(find: Find, logs: Path) -> tuple[MinutesWriter, str] | None:
+    try:
+        engine = find(Role.LANGUAGE_MODEL)
+    except AppError as exc:
+        if exc.code != "engine_missing":
+            raise
+        return None
+    assert engine.context_tokens is not None
+    setup = LlamaSetup(
+        exe=_program(engine),
+        gguf=engine.model,
+        log_path=logs / "llama-server.txt",
+        context_tokens=engine.context_tokens,
+        extra_args=("-ngl", "0") if engine.device is Device.CPU else (),
+    )
+    return LlamaMinutesWriter(setup), f"{engine.identity}|{engine.context_tokens}"
 
 
 def caption_files(find: Find) -> LiveFiles:

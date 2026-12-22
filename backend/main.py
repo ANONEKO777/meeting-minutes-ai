@@ -73,7 +73,8 @@ def make_services(user_data: Path, *, ports: Callable[[], Ports] | None = None) 
         folders=folders,
         store=MeetingStore(user_data / "meetings"),
         jobs=JobBook(),
-        ports=ports or (lambda: installed_ports(lambda role: resolve(role, folders))),
+        ports=ports
+        or (lambda: installed_ports(lambda role: resolve(role, folders), user_data / "logs")),
     )
 
 
