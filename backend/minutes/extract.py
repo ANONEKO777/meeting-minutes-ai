@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 R = TypeVar("R")
 
-NOTES_TOKENS = 1800
+NOTES_TOKENS = 2600
 DECISIONS_TOKENS = 1800
 TASKS_TOKENS = 2200
 _AGREED = "拍板"

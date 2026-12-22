@@ -339,6 +339,22 @@ def test_the_summary_is_written_from_checked_items_only() -> None:
     assert "印表機" not in model.summary_records[0]
 
 
+def test_a_plan_that_was_overturned_stays_out_of_the_summary() -> None:
+    transcript = meeting(("s1", "活動訂六月一號開始。"), ("s1", "活動改成六月三號開始。"))
+    topic = notes(("活動日期", [("活動訂六月一號開始", [1])]))
+    model = FakeModel([matters([decision("活動改成六月三號開始", 2)])], notes=[topic])
+    (chapter,) = write(transcript, model).chapters
+    assert [point.text for point in chapter.points] == ["活動訂六月一號開始"]
+    assert "六月三號" in model.summary_records[0]
+    assert "六月一號" not in model.summary_records[0]
+
+
+def test_a_meeting_that_decided_nothing_is_summed_up_from_its_points() -> None:
+    model = FakeModel(notes=[notes(("公告", [("公告請 Kevin 改", [4])]))])
+    write(PLAN, model)
+    assert "公告請 Kevin 改" in model.summary_records[0]
+
+
 def test_a_summary_with_a_figure_that_no_item_holds_is_never_shown() -> None:
     model = FakeModel([matters([decision("伺服器用新竹那台", 3)])], summary=["預算是 500 萬。"])
     summary = write(PLAN, model).summary
