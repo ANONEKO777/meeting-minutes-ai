@@ -40,24 +40,50 @@ export function cutAt(written: string, caret: number): Cut | null {
   return { text: written.trim(), at: [...written.slice(0, caret).trimStart()].length };
 }
 
-/** The first half keeps the id. Both get the times that the backend gives them. */
+const inOrder = (lines: readonly Utterance[]) => [...lines].sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+
+/** When `before` ends and `after` begins, by their lengths. The backend counts the same way. */
+function cutMs(start_ms: number, end_ms: number, before: string, after: string): number {
+  const [first, second] = [[...before].length, [...after].length];
+  return start_ms + Math.floor(((end_ms - start_ms) * first) / (first + second));
+}
+
+/** The first half keeps the id and the space at the cut. Both get the times that the backend gives them. */
 export function splitLine(t: Transcript, id: UtteranceId, at: number, new_id: UtteranceId): Transcript {
   const utterances = t.utterances.flatMap((u): readonly Utterance[] => {
     if (u.id !== id) return [u];
-    const chars = [...u.text];
-    const cut_ms = u.start_ms + Math.floor(((u.end_ms - u.start_ms) * at) / chars.length);
-    const half = (from: number, to?: number) => ({ ...u, text: chars.slice(from, to).join("").trim(), origin: "user" as const });
+    const after = [...u.text].slice(at).join("").trimStart();
+    const before = u.text.slice(0, u.text.length - after.length);
+    const cut_ms = cutMs(u.start_ms, u.end_ms, before, after);
     return [
-      { ...half(0, at), end_ms: cut_ms },
-      { ...half(at), id: new_id, start_ms: cut_ms },
+      { ...u, text: before, end_ms: cut_ms, origin: "user" },
+      { ...u, id: new_id, text: after, start_ms: cut_ms, origin: "user" },
     ];
   });
-  return { ...t, utterances: utterances.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms) };
+  return { ...t, utterances: inOrder(utterances) };
 }
 
-/** What a cut does to everything that pointed at the line. */
-export function citeBothHalves(m: Minutes, first: UtteranceId, second: UtteranceId): Minutes {
-  const cite = <T extends Note>(notes: readonly T[]): readonly T[] => notes.map((n) => ({ ...n, evidence: n.evidence.flatMap((e) => (e === first ? [first, second] : [e])) }));
+/** How far a cut may be from the share of its halves once other cuts of the line are joined. */
+const CUT_ROUNDING_MS = 2;
+const ASCII = /^[\x00-\x7f]$/;
+
+/** The words of two lines in one. Two halves of a cut give back what was cut, even inside a word. */
+function wholeText(a: Utterance, b: Utterance): string {
+  const halves = a.origin === "user" && b.origin === "user" && a.end_ms === b.start_ms && Math.abs(a.end_ms - cutMs(a.start_ms, b.end_ms, a.text, b.text)) <= CUT_ROUNDING_MS;
+  const spaced = !halves && ASCII.test(a.text.slice(-1)) && ASCII.test(b.text.slice(0, 1)) && !/\s$/.test(a.text);
+  return spaced ? `${a.text} ${b.text}` : a.text + b.text;
+}
+
+/** The line keeps its id and its speaker, and `next` goes away. */
+export function joinLines(t: Transcript, id: UtteranceId, next: UtteranceId): Transcript {
+  const [a, b] = [id, next].map((one) => t.utterances.find((u) => u.id === one));
+  if (!a || !b) return t;
+  const whole: Utterance = { ...a, text: wholeText(a, b), end_ms: Math.max(a.end_ms, b.end_ms), origin: "user" };
+  return { ...t, utterances: inOrder(t.utterances.flatMap((u) => (u === b ? [] : [u === a ? whole : u]))) };
+}
+
+const withEvidence = (m: Minutes, change: (evidence: readonly UtteranceId[]) => readonly UtteranceId[]): Minutes => {
+  const cite = <T extends Note>(notes: readonly T[]): readonly T[] => notes.map((n) => ({ ...n, evidence: change(n.evidence) }));
   return {
     ...m,
     decisions: cite(m.decisions),
@@ -65,6 +91,15 @@ export function citeBothHalves(m: Minutes, first: UtteranceId, second: Utterance
     action_items: cite(m.action_items),
     chapters: m.chapters.map((c) => ({ ...c, points: cite(c.points) })),
   };
+};
+
+/** What a cut does to everything that pointed at the line. */
+export const citeBothHalves = (m: Minutes, first: UtteranceId, second: UtteranceId): Minutes => withEvidence(m, (evidence) => evidence.flatMap((e) => (e === first ? [first, second] : [e])));
+
+/** What joining does to everything that pointed at the line that goes away. */
+export function citeKeptLine(m: Minutes, gone: UtteranceId, kept: UtteranceId): Minutes {
+  const line = (e: UtteranceId) => (e === gone ? kept : e);
+  return { ...withEvidence(m, (evidence) => [...new Set(evidence.map(line))]), terms: m.terms.map((term) => ({ ...term, first: line(term.first) })) };
 }
 
 export type NoteList = "decisions" | "open_questions";

@@ -2,8 +2,9 @@
 
 What a rerun does with a person's work:
 
-* An utterance a person changed or cut (`origin` user) keeps its id, time, speaker and text, and
-  owns its stretch of its track. Freshly recognised text that falls inside that stretch is dropped.
+* An utterance a person changed, cut or joined (`origin` user) keeps its id, time, speaker and
+  text, and owns its stretch of its track. Freshly recognised text that falls inside that stretch
+  is dropped.
 * A new utterance takes the id of the old one it repeats, or of the one that covered the same
   stretch, so decisions and action items still point at the right place.
 * A fresh speaker takes the id and name of the old speaker who said the same stretches. When the
@@ -122,7 +123,7 @@ def _pieces(
     return pieces
 
 
-def _joined(before: str, after: str) -> str:
+def joined(before: str, after: str) -> str:
     """With a space where either side is Latin writing that needs one."""
     latin = after[:1].isascii() and before[-1:].isascii()
     return f"{before} {after}" if latin else before + after
@@ -142,7 +143,7 @@ def _utterances(pieces: Iterable[_Piece], owned: Timeline[Utterance]) -> list[Ut
             and not (last.end_ms - last.start_ms >= SETTLED_MS and clauses.ends_sentence(last.text))
             and not owned.between(last.start_ms, piece.end_ms)
         ):
-            text = _joined(last.text, piece.text)
+            text = joined(last.text, piece.text)
             out[-1] = replace(last, end_ms=max(last.end_ms, piece.end_ms), text=text)
             continue
         out.append(

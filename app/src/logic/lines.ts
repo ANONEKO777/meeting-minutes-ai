@@ -15,6 +15,21 @@ export function lineAt(lines: readonly Pick<Utterance, "start_ms">[], ms: number
   return low - 1;
 }
 
+export interface Next {
+  readonly line: Utterance;
+  /** How many lines of the other side began in the silence between the two. */
+  readonly passed: number;
+}
+
+/** The line that `lines[i]` can be joined with: the next one of its track, because a word of the other side may stand between the halves of a cut. */
+export function nextOf(lines: readonly Utterance[], i: number): Next | null {
+  const from = lines[i];
+  const to = from ? lines.findIndex((l, k) => k > i && l.track === from.track) : -1;
+  const line = lines[to];
+  if (!from || !line) return null;
+  return { line, passed: lines.slice(i + 1, to).filter((l) => l.start_ms >= from.end_ms).length };
+}
+
 const fold = (s: string) => s.normalize("NFKC").toLowerCase();
 
 /** The indexes of the lines that hold `query`, ignoring case and full or half width. */

@@ -85,6 +85,19 @@ const SCREENS = {
     await s.p.getByRole("button", { name: /從這裡切成兩句/ }).click();
     await s.p.keyboard.press("s");
   },
+  "30-transcript-join-menu": async (s) => {
+    await s.open("meeting/m-week");
+    await s.p.locator("[data-line='8']").hover();
+    await s.p.locator("[data-line='8'] .line-more").click();
+  },
+  "31-transcript-join-ask": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const lines = (await mock.record("m-week")).transcript.utterances;
+    const i = lines.findIndex((u, k) => k > 5 && u.speaker_id !== lines[k + 1].speaker_id);
+    await s.p.locator(`[data-line='${i}']`).hover();
+    await s.p.locator(`[data-line='${i}'] .line-more`).click();
+    await menu(s, /^和下一句合併/).click();
+  },
   "15-speaker-menu": async (s) => {
     await s.open("meeting/m-week");
     await s.p.locator(".line.first .who").nth(1).click();

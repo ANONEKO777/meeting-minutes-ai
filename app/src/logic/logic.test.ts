@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { readCaption, readDetail, readItemId, readMinutes, readSpeakerId, readUtteranceId } from "../api/types";
 import { putCaption } from "./captions";
-import { addItem, citeBothHalves, cutAt, editItem, editLine, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, splitLine } from "./edits";
+import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, splitLine } from "./edits";
 import { clock, fileName, nameOf, span, titleFromPath, when } from "./format";
 import { type JobState, onJobEvent } from "./job";
-import { findLines, lineAt, pieces } from "./lines";
+import { findLines, lineAt, nextOf, pieces } from "./lines";
 import { NO_SOUND, hear } from "./sound";
 import { canRecord, planCapture } from "./sources";
 import { readNotice } from "../api/shell";
@@ -101,10 +101,53 @@ describe("edits", () => {
     const t = { ...transcript, utterances: [{ ...transcript.utterances[0]!, text: "𠮷野家好 我來寫" }, { ...transcript.utterances[1]!, start_ms: 4000, end_ms: 4500 }] };
     const half = readUtteranceId("half", "id");
     expect(splitLine(t, t.utterances[0]!.id, 5, half).utterances.map((u) => [u.id, u.start_ms, u.end_ms, u.text, u.origin])).toEqual([
-      ["u1", 0, 6250, "𠮷野家好", "user"],
+      ["u1", 0, 6250, "𠮷野家好 ", "user"],
       ["u2", 4000, 4500, "好", "model"],
       ["half", 6250, 10000, "我來寫", "user"],
     ]);
+  });
+  it.each([
+    ["先補文件好我來寫。", 4],
+    ["好 我來寫", 1],
+    ["好 我來寫", 2],
+    ["OK let us ship it", 2],
+    ["Kubernetes 的部分", 4],
+    ["預算是 2026 年的", 6],
+    ["𠮷野家好", 2],
+  ])("joining the halves of %s cut at %i gives back the line", (text, at) => {
+    const whole = { ...transcript.utterances[2]!, text, start_ms: 22120, end_ms: 24001 };
+    const half = readUtteranceId("half", "id");
+    const t = { ...transcript, utterances: transcript.utterances.map((u) => (u.id === whole.id ? whole : u)) };
+    const cut = splitLine(t, whole.id, at, half);
+    expect(cut.utterances).toHaveLength(6);
+    expect(joinLines(cut, whole.id, half).utterances[2]).toEqual({ ...whole, origin: "user" });
+  });
+  it.each([
+    ["我們先", "看預算。", "我們先看預算。"],
+    ["let us", "ship it", "let us ship it"],
+    ["我們用", "Kubernetes", "我們用Kubernetes"],
+  ])("puts %s and %s together as %s, with the first line's id and speaker", (before, after, text) => {
+    const [first, second, ...rest] = transcript.utterances.slice(2);
+    const lines = [{ ...first!, text: before }, { ...second!, text: after }, ...rest];
+    const joined = joinLines({ ...transcript, utterances: lines }, first!.id, second!.id);
+    expect(joined.utterances).toEqual([{ ...first!, text, end_ms: second!.end_ms, origin: "user" }, ...rest]);
+    expect(joinLines(joined, first!.id, second!.id)).toBe(joined);
+  });
+  it("joins within a track and counts what the other side said in between", () => {
+    const [u1, u2, u3, u4] = transcript.utterances.map((u, i) => ({ ...u, track: i % 3 === 0 ? ("mic" as const) : ("system" as const) }));
+    const lines = [u1!, u2!, u3!, u4!];
+    expect(nextOf(lines, 0)).toEqual({ line: u4, passed: 2 });
+    expect(nextOf([{ ...u1!, end_ms: 15000 }, u2!, u4!], 0)).toEqual({ line: u4, passed: 0 });
+    expect(nextOf(lines, 1)).toEqual({ line: u3, passed: 0 });
+    expect(nextOf(lines, 3)).toBeNull();
+  });
+  it("points at the kept line once", () => {
+    const [u1, u2] = [readUtteranceId("u1", "id"), readUtteranceId("u2", "id")];
+    const both = { ...citeBothHalves(minutes, u1, u2), terms: [{ text: "預算", kind: "", count: 1, first: u2 }] };
+    const cited = citeKeptLine(both, u2, u1);
+    expect(cited.chapters[0]?.points[0]).toMatchObject({ evidence: ["u1"], origin: "model" });
+    expect(cited.action_items[0]?.evidence).toEqual(["u1"]);
+    expect(cited.terms[0]?.first).toBe("u1");
   });
   it("points at both halves of a cut line and at nothing else new", () => {
     const cited = citeBothHalves(minutes, readUtteranceId("u1", "id"), readUtteranceId("half", "id"));

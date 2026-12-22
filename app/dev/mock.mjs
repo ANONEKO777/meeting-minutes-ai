@@ -75,6 +75,16 @@ function seed() {
   );
 }
 
+/** What backend/core/edits.py does with the lengths and the words of a line. */
+const cutMs = (start_ms, end_ms, before, after) => start_ms + Math.floor(((end_ms - start_ms) * [...before].length) / [...(before + after)].length);
+function wholeText(a, b) {
+  const halves = a.origin === "user" && b.origin === "user" && a.end_ms === b.start_ms && Math.abs(a.end_ms - cutMs(a.start_ms, b.end_ms, a.text, b.text)) <= 2;
+  if (halves || /\s$/.test(a.text)) return a.text + b.text;
+  return a.text.at(-1) <= "\x7f" && b.text[0] <= "\x7f" ? `${a.text} ${b.text}` : a.text + b.text;
+}
+const inOrder = (lines) => lines.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+const notesOf = (minutes) => (minutes ? [...minutes.decisions, ...minutes.action_items, ...minutes.open_questions, ...minutes.chapters.flatMap((c) => c.points)] : []);
+
 export function createMock() {
   let knobs, meetings, jobs, live, saved, levels, installed, download, recording;
   const windows = new Set();
@@ -103,6 +113,13 @@ export function createMock() {
   const find = (id) => {
     const r = meetings.get(id);
     if (!r) throw new Refusal(404, "meeting_not_found", "找不到這場會議，可能已經刪除。");
+    return r;
+  };
+
+  /** For a change that a running job would write over. */
+  const idle = (id) => {
+    const r = find(id);
+    if (r.job) throw new Refusal(409, "meeting_busy", "這場會議正在處理中，請等它完成。");
     return r;
   };
 
@@ -316,18 +333,39 @@ export function createMock() {
       "POST",
       "/api/meetings/:id/utterances/:sub/split",
       ({ id, sub, body: { at, new_id } }) => {
-        const { transcript, minutes } = find(id);
+        const { transcript, minutes } = idle(id);
         const line = transcript.utterances.find((u) => u.id === sub);
         if (!line) throw new Refusal(404, "utterance_not_found", "找不到這句話。");
-        const chars = [...line.text];
-        const halves = [chars.slice(0, at), chars.slice(at)].map((half) => half.join("").trim());
-        if (halves.includes("")) throw new Refusal(422, "nothing_to_split", "切開的位置前後都要有字。請把游標移到另一個人開始說話的地方。");
-        const cut_ms = line.start_ms + Math.floor(((line.end_ms - line.start_ms) * at) / chars.length);
-        const second = { ...line, id: new_id, start_ms: cut_ms, text: halves[1], origin: "user" };
-        Object.assign(line, { end_ms: cut_ms, text: halves[0], origin: "user" });
-        transcript.utterances.splice(transcript.utterances.indexOf(line) + 1, 0, second);
-        const notes = minutes ? [...minutes.decisions, ...minutes.action_items, ...minutes.open_questions, ...minutes.chapters.flatMap((c) => c.points)] : [];
-        for (const n of notes) n.evidence = n.evidence.flatMap((e) => (e === sub ? [sub, new_id] : [e]));
+        if (transcript.utterances.some((u) => u.id === new_id)) return transcript;
+        const after = [...line.text].slice(at).join("").trimStart();
+        const before = line.text.slice(0, line.text.length - after.length);
+        if (![before, after].every((half) => /[\p{L}\p{N}]/u.test(half))) throw new Refusal(422, "nothing_to_split", "切開的位置前後都要有字。請把游標移到另一個人開始說話的地方。");
+        const cut_ms = cutMs(line.start_ms, line.end_ms, before, after);
+        const second = { ...line, id: new_id, start_ms: cut_ms, text: after, origin: "user" };
+        Object.assign(line, { end_ms: cut_ms, text: before, origin: "user" });
+        transcript.utterances.push(second);
+        inOrder(transcript.utterances);
+        for (const n of notesOf(minutes)) n.evidence = n.evidence.flatMap((e) => (e === sub ? [sub, new_id] : [e]));
+        return transcript;
+      },
+    ],
+    [
+      "POST",
+      "/api/meetings/:id/utterances/:sub/join",
+      ({ id, sub, body: { next_id } }) => {
+        const { transcript, minutes } = idle(id);
+        const lines = transcript.utterances;
+        const i = lines.findIndex((u) => u.id === sub);
+        const line = lines[i];
+        if (!line) throw new Refusal(404, "utterance_not_found", "找不到這句話。");
+        if (!lines.some((u) => u.id === next_id)) return transcript;
+        const next = lines.slice(i + 1).find((u) => u.track === line.track);
+        if (next?.id !== next_id) throw new Refusal(409, "not_next_line", "這兩句不是前後相連的句子，不能合併。請重新打開這場會議再試一次。");
+        Object.assign(line, { text: wholeText(line, next), end_ms: Math.max(line.end_ms, next.end_ms), origin: "user" });
+        lines.splice(lines.indexOf(next), 1);
+        inOrder(lines);
+        for (const n of notesOf(minutes)) n.evidence = [...new Set(n.evidence.map((e) => (e === next_id ? sub : e)))];
+        for (const t of minutes?.terms ?? []) if (t.first === next_id) t.first = sub;
         return transcript;
       },
     ],
