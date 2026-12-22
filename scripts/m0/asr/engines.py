@@ -87,9 +87,9 @@ class Cost:
     wall_s: float
     host_peak_mib: float
     """Peak working set. For CrispASR most of it is the model file, mapped only while it loads."""
-    free_drop_mib: float
-    """How far the computer's free memory fell below where it was before the start."""
-    free_drop_mean_mib: float
+    host_mean_mib: float
+    host_high_s: float
+    """Seconds with a working set over 1.5 GB, what the queue is asked for."""
     gpu_baseline_mib: int
     gpu_peak_mib: int
     gpu_load_pct: float
@@ -105,27 +105,17 @@ class _Counters(ctypes.Structure):
     ]
 
 
-def _host_peak_mib(process: subprocess.Popen[bytes]) -> float:
+HOST_ASKED_MIB = 1536
+STEP_S = 0.1
+
+
+def _host_mib(process: subprocess.Popen[bytes]) -> tuple[float, float]:
+    """The working set now and its peak."""
     counters = _Counters()
     counters.cb = ctypes.sizeof(counters)
     handle = wintypes.HANDLE(int(getattr(process, "_handle")))  # noqa: B009
     ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb)
-    return counters.peak_ws / 2**20
-
-
-class _Memory(ctypes.Structure):
-    _fields_ = [
-        ("length", ctypes.c_ulong),
-        ("load", ctypes.c_ulong),
-        *[(name, ctypes.c_ulonglong) for name in ("total", "available", "a", "b", "c", "d", "e")],
-    ]
-
-
-def _free_mib() -> float:
-    state = _Memory()
-    state.length = ctypes.sizeof(state)
-    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state))
-    return state.available / 2**20
+    return counters.ws / 2**20, counters.peak_ws / 2**20
 
 
 _QUERY = ["nvidia-smi", "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"]
@@ -152,14 +142,13 @@ def run(line: list[str], folder: Path) -> Cost:
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    free_before = _free_mib()
     with (folder / "stderr.txt").open("wb") as log:
         started = time.perf_counter()
         process = subprocess.Popen(line, cwd=folder, stdout=subprocess.DEVNULL, stderr=log)
-        free: list[float] = []
+        held: list[float] = []
         while process.poll() is None:
-            free.append(_free_mib())
-            time.sleep(0.1)
+            held.append(_host_mib(process)[0])
+            time.sleep(STEP_S)
         code = process.returncode
         wall = time.perf_counter() - started
     sampler.terminate()
@@ -169,9 +158,9 @@ def run(line: list[str], folder: Path) -> Cost:
         raise RuntimeError(f"exit {code}: {said[-800:]}")
     return Cost(
         wall,
-        _host_peak_mib(process),
-        free_before - min(free),
-        free_before - statistics.fmean(free),
+        _host_mib(process)[1],
+        statistics.fmean(held),
+        STEP_S * sum(h > HOST_ASKED_MIB for h in held),
         baseline,
         max(used for used, _ in samples),
         statistics.fmean(load for _, load in samples),

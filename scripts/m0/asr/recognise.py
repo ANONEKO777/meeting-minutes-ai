@@ -3,7 +3,7 @@
     sh scripts/m0/asr/run.sh 2.7 alimeeting qwen
     sh scripts/m0/asr/run.sh 0.7 synthetic whisper --terms own
 
-A call does two inputs, keeps them and says whether more are left, so no run holds the model slot
+A call does one input, keeps it and says whether more are left, so no run holds the model slot
 for long and a stopped one goes on where it was.
 
 `--terms own` gives the engine the meeting's own term list in Simplified characters, `own-tw` the
@@ -66,7 +66,7 @@ def main() -> int:
     parser.add_argument("corpus")
     parser.add_argument("config", choices=CONFIGS)
     parser.add_argument("--terms", choices=("own", "own-tw", "other"))
-    parser.add_argument("--at-once", type=int, default=2, help="inputs in one call")
+    parser.add_argument("--at-once", type=int, default=1, help="inputs in one call")
     parser.add_argument("--left", action="store_true", help="only say whether inputs are left")
     options = parser.parse_args()
     config = CONFIGS[options.config]
@@ -97,8 +97,9 @@ def main() -> int:
                 kept["audio_ms"] += end - start
             kept["costs"].append(asdict(cost))
             print(
-                f"{name}: {len(pieces)} chunks in {cost.wall_s:.0f} s, free memory fell by "
-                f"{cost.free_drop_mib:.0f} MiB at most, {cost.free_drop_mean_mib:.0f} on average"
+                f"{name}: {len(pieces)} chunks in {cost.wall_s:.0f} s, host memory "
+                f"{cost.host_mean_mib:.0f} MiB on average, {cost.host_peak_mib:.0f} at most, "
+                f"{cost.host_high_s:.0f} s over what was asked"
             )
             if cost.complaints:
                 print("  ", cost.complaints)

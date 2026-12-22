@@ -1,35 +1,46 @@
 #!/bin/sh
-# Do every run that is missing, most decisive first, then update the tables of docs/m0/asr.md.
-# Safe to stop and start again: what is done is skipped. From the repository root, in Git Bash.
+# Do every run that is missing, then update the tables of docs/m0/asr.md. Safe to stop and start
+# again: what is done is skipped. From the repository root, in Git Bash.
 #   sh scripts/m0/asr/resume.sh
-# Memory asked for: 2.7 GB is the measured host peak of Qwen3-ASR and 0.7 GB covers whisper's 0.5.
-# The 3.5 GB of the CPU runs is an estimate, because nobody has measured them.
-failed=""
-do_run() {
-  sh scripts/m0/asr/run.sh "$@" || failed="$failed
-  exit $?: $*"
+# Small and large programs queue side by side, so a large one that waits for memory does not hold
+# up a small one. Host memory asked for: whisper peaks at 0.5 GB. Qwen3-ASR holds 0.6 GB once it is
+# loaded; it peaks at 2.7 GB for the seconds in which the model file is mapped. The 3.5 GB of the
+# CPU runs is an estimate, because nobody has measured them.
+note=$(mktemp)
+run() {
+  sh scripts/m0/asr/run.sh "$@" || echo "  exit $?: $*" >> "$note"
 }
-do_run 2.7 recognise.py alimeeting qwen
-do_run 2.7 recognise.py alimeeting tea
-do_run 2.7 recognise.py alimeeting qwen-align
-do_run 2.7 recognise.py alimeeting qwen-pause
-for corpus in synthetic alimeeting; do
-  do_run 0.7 recognise.py $corpus whisper-served
-  do_run 0.7 recognise.py $corpus whisper-served --terms own
-  do_run 2.7 recognise.py $corpus qwen
-  do_run 2.7 recognise.py $corpus qwen --terms own
-done
-for terms in own-tw other; do
-  do_run 0.7 recognise.py synthetic whisper-served --terms $terms
-  do_run 2.7 recognise.py synthetic qwen --terms $terms
-done
-do_run 2.7 recognise.py synthetic tea
-do_run 2.7 recognise.py synthetic tea --terms own-tw
-do_run 0.7 recognise.py aishell4 whisper
-do_run 2.7 recognise.py aishell4 qwen
-do_run 2.7 recognise.py aishell4 tea
-do_run 2.7 speed.py whisper qwen qwen-align
-do_run 3.5 speed.py --rounds 1 --minutes 2 whisper-cpu qwen-cpu
-do_run 0.7 recognise.py alimeeting whisper-pause
+small() {
+  for terms in "" "--terms own" "--terms own-tw" "--terms other"; do
+    run 0.7 recognise.py synthetic whisper-served $terms
+  done
+  run 0.7 recognise.py aishell4 whisper
+  run 0.7 recognise.py alimeeting whisper-served
+  run 0.7 recognise.py alimeeting whisper-served --terms own
+  run 0.7 recognise.py alimeeting whisper-pause
+}
+large() {
+  run 1.5 recognise.py alimeeting qwen
+  run 1.5 recognise.py alimeeting tea
+  run 1.5 recognise.py alimeeting qwen-align
+  run 1.5 recognise.py alimeeting qwen-pause
+  for terms in "" "--terms own" "--terms own-tw" "--terms other"; do
+    run 1.5 recognise.py synthetic qwen $terms
+  done
+  run 1.5 recognise.py alimeeting qwen --terms own
+  run 1.5 recognise.py synthetic tea
+  run 1.5 recognise.py synthetic tea --terms own-tw
+  run 1.5 recognise.py aishell4 qwen
+  run 1.5 recognise.py aishell4 tea
+  run 1.5 speed.py whisper qwen qwen-align
+  run 3.5 speed.py --rounds 1 --minutes 2 whisper-cpu qwen-cpu
+}
+small &
+large
+wait
 PYTHONUTF8=1 uv run python scripts/m0/asr/report.py || exit 1
-[ -z "$failed" ] || { echo "not finished:$failed"; exit 1; }
+if [ -s "$note" ]; then
+  echo "not finished:"
+  cat "$note"
+  exit 1
+fi

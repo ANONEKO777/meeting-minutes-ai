@@ -220,7 +220,7 @@ def speeds() -> Table:
         "RTF 中位數（範圍）",
         "GPU 增加 MiB",
         "主機尖峰 MiB",
-        "可用記憶體平均減少 MiB",
+        "主機平均 MiB",
     )
     rounds: dict[str, list[dict[str, Any]]] = read_json(SPEED) if SPEED.exists() else {}
     for name, costs in rounds.items():
@@ -233,7 +233,7 @@ def speeds() -> Table:
                 f"{statistics.median(rtf):.4f}（{min(rtf):.4f} 到 {max(rtf):.4f}）",
                 round(statistics.median(c["gpu_peak_mib"] - c["gpu_baseline_mib"] for c in costs)),
                 round(max(c["host_peak_mib"] for c in costs)),
-                round(statistics.median(c["free_drop_mean_mib"] for c in costs)),
+                round(statistics.median(c["host_mean_mib"] for c in costs)),
             )
         )
     return table if rounds else ["還沒有量。"]
