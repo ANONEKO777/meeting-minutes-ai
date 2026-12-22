@@ -1,6 +1,9 @@
 """Tune on one set of AISHELL-4 speakers, score on the others, and print the tables.
 
-python report.py [--engines nemotron campplus-zh ...]
+python report.py [--engines nemotron campplus-zh ...] [--base aishell4-cut] [--only ID...]
+
+`--base` names the corpus that is split into tuning and test rooms. Meetings without a result are
+left out, so give `--only` when engines are compared.
 """
 
 from __future__ import annotations
@@ -103,12 +106,16 @@ def tune(run: Diarize, engine: str, meetings: Sequence[Meeting], given: bool) ->
     return min(grid(engine), key=loss)
 
 
-def table(engine: str, corpora: Sequence[str]) -> dict[str, Any]:
+def table(engine: str, base: str, corpora: Sequence[str], only: Sequence[str]) -> dict[str, Any]:
     run = diarizer(engine)
-    aishell = load_meetings("aishell4")
+    aishell = [
+        m
+        for m in load_meetings(base)
+        if result_path(engine, base, m.id).exists() and (not only or m.id in only)
+    ]
     seen = [m for m in aishell if m.id.startswith(TUNE_GROUPS)]
     unseen = [m for m in aishell if not m.id.startswith(TUNE_GROUPS)]
-    sets = {"aishell4-tune": seen, "aishell4-test": unseen}
+    sets = {f"{base}-tune": seen, f"{base}-test": unseen}
     sets |= {corpus: load_meetings(corpus) for corpus in corpora}
     result: dict[str, Any] = {}
     for given in (True, False):
@@ -149,10 +156,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engines", nargs="+", default=["nemotron"])
     parser.add_argument("--corpora", nargs="*", default=["ali-far", "ali-near", "ali-gated"])
+    parser.add_argument("--base", default="aishell4")
+    parser.add_argument("--only", nargs="*", default=[])
     options = parser.parse_args()
     for engine in options.engines:
-        result = table(engine, options.corpora)
-        target = WORK / "diar" / "results" / f"{engine}.json"
+        result = table(engine, options.base, options.corpora, options.only)
+        target = (
+            WORK / "diar" / "results" / f"{engine}-{options.base}{len(options.only) or ''}.json"
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(result, indent=1), encoding="utf-8")
         seconds = [
