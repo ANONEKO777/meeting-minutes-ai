@@ -1,0 +1,10 @@
+Meeting Minutes AI
+Source: https://github.com/ANONEKO777/meeting-minutes-ai
+
+This program is free software under the GNU Affero General Public License,
+version 3 or later (AGPL-3.0-or-later). The text is in
+"/usr/lib/Meeting Minutes AI/LICENSE", because Debian does not keep a copy of it
+in /usr/share/common-licenses.
+
+The package also has parts of others. "THIRD-PARTY-NOTICES.md" in the same
+folder names them, and the texts of their licenses are in its "licenses" folder.
