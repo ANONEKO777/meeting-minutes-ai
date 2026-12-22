@@ -40,6 +40,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backend_info,
             closing::stop_and_close,
+            files::open_data_folder,
             files::pick_audio_file,
             files::save_file_as,
             recorder::capture_status,

@@ -71,6 +71,15 @@ impl Os {
         self == Os::Mac
     }
 
+    /// The program that shows a folder in the system's file manager.
+    pub fn folder_opener(self) -> &'static str {
+        match self {
+            Os::Windows => "explorer",
+            Os::Mac => "open",
+            Os::Linux => "xdg-open",
+        }
+    }
+
     /// How to install a release by hand.
     pub fn install_by_hand(self) -> &'static str {
         match self {

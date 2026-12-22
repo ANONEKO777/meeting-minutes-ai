@@ -1,12 +1,16 @@
-//! The native file dialogs. They run here, not in the page, so a page script cannot forge a choice.
+//! The native file dialogs and the data folder. They run here, not in the page, so a page script
+//! cannot forge a choice.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::failure::Failure;
+use crate::platform::{self, Os};
+use crate::recorder::blocking;
 
 const MEDIA: [&str; 12] = [
     "mp3", "m4a", "wav", "aac", "flac", "ogg", "opus", "wma", "mp4", "mkv", "mov", "webm",
@@ -69,6 +73,28 @@ pub async fn save_file_as(
     Ok(Some(path))
 }
 
+/// Shows the app's data folder in the system's file manager.
+#[tauri::command]
+pub async fn open_data_folder() -> Result<(), Failure> {
+    blocking(|| show_folder(Os::CURRENT.folder_opener(), &platform::user_data())).await
+}
+
+fn show_folder(opener: &str, folder: &Path) -> Result<(), Failure> {
+    let failed = |error: std::io::Error| {
+        Failure::new(
+            "file.folder_not_opened",
+            format!("無法打開資料夾 {}：{error}", folder.display()),
+        )
+    };
+    // Explorer shows another folder instead of a missing one, or of a path with "/" in it.
+    fs::create_dir_all(folder).map_err(failed)?;
+    let folder: PathBuf = folder.components().collect();
+    let mut opened = Command::new(opener).arg(folder).spawn().map_err(failed)?;
+    // Explorer's exit code says nothing, and some file managers run until their window closes.
+    std::thread::spawn(move || opened.wait());
+    Ok(())
+}
+
 /// `MMA_EXPORT_DIR`, where a debug build saves without a dialog, since the test drivers cannot use one.
 #[cfg(debug_assertions)]
 fn test_folder() -> Option<PathBuf> {
@@ -114,6 +140,17 @@ mod tests {
         for bad in ["", "a/", ".."] {
             assert_eq!(plain_name(bad).unwrap_err().code, "file.bad_name", "{bad}");
         }
+    }
+
+    #[test]
+    fn a_system_without_a_file_manager_says_so_and_a_missing_folder_is_made() {
+        let dir = std::env::temp_dir().join(format!("mma-show-{}", std::process::id()));
+
+        let refused = show_folder("mma-no-such-program", &dir).unwrap_err();
+
+        assert_eq!(refused.code, "file.folder_not_opened");
+        assert!(refused.message.contains(&*dir.to_string_lossy()));
+        fs::remove_dir(&dir).unwrap();
     }
 
     #[test]
