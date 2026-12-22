@@ -24,8 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
+from backend.core import process_guard
 from backend.core.errors import AppError
-from backend.live import process_guard
 from backend.live.audio import BYTES_PER_SAMPLE, SAMPLE_RATE, Samples
 
 TRANSCRIBE_PATH = "/v1/audio/transcriptions"

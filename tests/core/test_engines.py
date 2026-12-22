@@ -141,10 +141,7 @@ def test_speech_spans() -> None:
     assert max(s.end_ms - s.start_ms for s in spans) <= vad.LONGEST_MS
 
 
-def test_what_is_missing_is_named_before_a_run_starts(tmp_path: Path) -> None:
-    with pytest.raises(AppError) as nothing:
-        build_ports(None)
-    assert nothing.value.code == "asr_missing"
+def test_a_file_that_is_missing_is_named_before_a_run_starts(tmp_path: Path) -> None:
     files = [tmp_path / name for name in ("vad.onnx", "crispasr", "model.gguf", "aligner.gguf")]
     for file in files[:3]:
         file.write_bytes(b"x")

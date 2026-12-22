@@ -102,12 +102,11 @@ def router(services: Services) -> APIRouter:
         file = Path(body.path)
         if not file.is_absolute() or not file.is_file():
             raise AppError("file_not_found", f"找不到檔案「{file.name}」。", status=404)
-        found, settings = file.stat(), services.engines()
-        tools = None if settings is None else settings.ffmpeg_dir
+        found = file.stat()
         meeting = store.create(
             body.title or file.stem,
             MeetingSource.IMPORTED,
-            duration_ms=audio.probe_duration_ms(file, tools),
+            duration_ms=audio.probe_duration_ms(file),
             speaker_count=body.speaker_count,
             imported_from=Source(str(file), found.st_size, found.st_mtime_ns),
         )

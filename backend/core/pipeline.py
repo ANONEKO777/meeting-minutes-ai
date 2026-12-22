@@ -74,7 +74,6 @@ class Ports:
     """For each of VAD, ASR, DIARIZE and MINUTES, a text that changes when the model or a setting
     of it does, so that the step is run again."""
     terms: Sequence[str] = ()
-    ffmpeg_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,7 +214,7 @@ class _Run:
     def convert_source(self) -> None:
         file = Path(self.store.source(self.meeting.id).path)
         if file.is_file():
-            audio.convert(file, self.wav, tool_dir=self.ports.ffmpeg_dir, cancel=self.cancel)
+            audio.convert(file, self.wav, cancel=self.cancel)
         elif audio.wav_duration_ms(self.wav) is None:
             raise AppError(
                 "source_missing", f"找不到原始檔案「{file.name}」，它可能已被移動或刪除。"

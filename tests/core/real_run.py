@@ -1,16 +1,16 @@
 """A run with the real programs and models, killed in the middle and taken up again. Windows only.
 
-    python -m tests.core.real_run <engines.json> <sound file> <new data folder>
+    python -m tests.core.real_run <installed data folder> <sound file> <new data folder>
 
-`engines.json` is what `backend.main.read_engines` reads. The service runs inside
+The installed data folder has the models and programs and is only read. The service runs inside
 `scripts/model_slot.py`. The file should hold one voice, because no diarizer is needed for it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+from backend.main import SHARED_DATA_ENV
 
 ROOT = Path(__file__).parents[2]
 SLOT = [sys.executable, "scripts/model_slot.py", "--need-gb", "3", "--"]
@@ -35,9 +37,12 @@ def engines_running() -> list[tuple[int, int]]:
 
 
 class Service:
-    def __init__(self, data: Path) -> None:
+    def __init__(self, data: Path, installed: Path) -> None:
         command = [*SLOT, sys.executable, "-m", "backend.main", "--user-data", str(data)]
-        self.process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        env = {**os.environ, SHARED_DATA_ENV: str(installed)}
+        self.process = subprocess.Popen(
+            command, cwd=ROOT, stdout=subprocess.PIPE, text=True, env=env
+        )
         assert self.process.stdout is not None
         ready = re.fullmatch(r"READY port=(\d+) token=(\S+)\n", self.process.stdout.readline())
         assert ready is not None, "the service did not start"
@@ -58,12 +63,11 @@ class Service:
 
 
 def main() -> int:
-    engines, sound, data = Path(sys.argv[1]), Path(sys.argv[2]).absolute(), Path(sys.argv[3])
+    installed, sound, data = (Path(arg).absolute() for arg in sys.argv[1:])
     data.mkdir(parents=True)
-    shutil.copyfile(engines, data / "engines.json")
     others = {pid for pid, _ in engines_running()}
 
-    service = Service(data)
+    service = Service(data, installed)
     body = {"path": str(sound), "speaker_count": 1}
     meeting = service.call("POST", "/meetings/import", body)["id"]
     print("imported", json.dumps(service.call("GET", f"/meetings/{meeting}")["meeting"]))
@@ -80,7 +84,7 @@ def main() -> int:
     before = {file.name: file.stat().st_mtime_ns for file in cache.iterdir()}
     print("finished before the kill:", sorted(before))
 
-    service = Service(data)
+    service = Service(data, installed)
     state = service.call("GET", f"/meetings/{meeting}")["meeting"]["state"]
     started = time.monotonic()
     job = service.call("POST", f"/meetings/{meeting}/process")["job_id"]
@@ -92,14 +96,6 @@ def main() -> int:
         print(f"  {said['start_ms']:>6}-{said['end_ms']:<6} {said['text']}")
     ranged = service.http.get(f"/meetings/{meeting}/audio", headers={"range": "bytes=0-1"})
     print("audio:", ranged.status_code, ranged.headers["content-range"])
-
-    settings = json.loads(engines.read_text("utf-8"))
-    settings["crispasr"] = None
-    (data / "engines.json").write_text(json.dumps(settings), "utf-8")
-    job = service.call("POST", f"/meetings/{meeting}/process")["job_id"]
-    print("whisper.cpp:", *service.follow(job))
-    for said in service.call("GET", f"/meetings/{meeting}")["transcript"]["utterances"]:
-        print(f"  {said['start_ms']:>6}-{said['end_ms']:<6} {said['text']}")
     subprocess.run(["taskkill", "/F", "/T", "/PID", str(service.process.pid)], check=False)
     return 1 if left else 0
 

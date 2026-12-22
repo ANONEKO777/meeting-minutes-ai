@@ -193,7 +193,7 @@ class Api:
 
 @contextmanager
 def running(root: Path, engines: FakeEngines) -> Generator[Api]:
-    services = make_services(root, engines=lambda: None, ports=engines.ports)
+    services = make_services(root, ports=engines.ports)
     app = create_app(services, GuardConfig(TOKEN, frozenset({"127.0.0.1"})))
     headers = {"authorization": f"Bearer {TOKEN}"}
     with TestClient(app, base_url="http://127.0.0.1", headers=headers) as client:

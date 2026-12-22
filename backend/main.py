@@ -24,7 +24,7 @@ from fastapi import APIRouter, FastAPI
 from backend.api import errors, jobs, meetings, setup
 from backend.api.auth import Guard, GuardConfig, app_origins, local_hosts, new_token
 from backend.api.services import Services
-from backend.core import codec, parent_watch
+from backend.core import parent_watch
 from backend.core.data_lock import DataFolderLock
 from backend.core.error_mode import silence_system_dialogs
 from backend.core.errors import AppError
@@ -32,13 +32,17 @@ from backend.core.jobs import JobBook
 from backend.core.pipeline import Ports
 from backend.core.process_guard import stop_children_on_signals
 from backend.core.store import MeetingStore
+from backend.engines.installed import installed_ports
 from backend.engines.paths import clear_abandoned_work
-from backend.engines.settings import EngineSettings, build_ports
 from backend.manager.folders import Folders
+from backend.manager.resolve import resolve
 
 APP_DIR = "meeting-minutes-ai"
 USER_DATA_ENV = "MMA_USER_DATA"
-ENGINES_FILE = "engines.json"
+BUNDLE_ENV = "MMA_BUNDLE_DIR"
+"""Set by the desktop shell: the folder of the programs that come inside the app."""
+SHARED_DATA_ENV = "MMA_SHARED_DATA"
+"""For development: another data folder whose models and programs are used where they are."""
 GRACEFUL_SHUTDOWN_S = 5
 
 
@@ -58,33 +62,17 @@ def default_user_data(
     return (Path(data) if os.path.isabs(data) else home / ".local" / "share") / APP_DIR
 
 
-def read_engines(user_data: Path) -> EngineSettings | None:
-    """What `engines.json` in the data folder says, until the model manager provides it."""
-    file = user_data / ENGINES_FILE
-    if not file.is_file():
-        return None
-    try:
-        return codec.parse(EngineSettings, file.read_bytes())
-    except ValueError as exc:
-        raise AppError(
-            "engines_invalid", f"{ENGINES_FILE} 的內容不正確（{codec.explain(exc)}）。", status=500
-        ) from exc
+def _named_folder(env: str) -> Path | None:
+    return Path(named) if (named := os.environ.get(env)) else None
 
 
-def make_services(
-    user_data: Path,
-    *,
-    engines: Callable[[], EngineSettings | None] | None = None,
-    ports: Callable[[], Ports] | None = None,
-) -> Services:
-    """The parts put together. A diarizer and a minutes writer are handed to `build_ports` here."""
-    find_engines = engines or (lambda: read_engines(user_data))
+def make_services(user_data: Path, *, ports: Callable[[], Ports] | None = None) -> Services:
+    folders = Folders(user_data, _named_folder(SHARED_DATA_ENV), _named_folder(BUNDLE_ENV))
     return Services(
-        user_data=user_data,
+        folders=folders,
         store=MeetingStore(user_data / "meetings"),
         jobs=JobBook(),
-        ports=ports or (lambda: build_ports(find_engines())),
-        engines=find_engines,
+        ports=ports or (lambda: installed_ports(lambda role: resolve(role, folders))),
     )
 
 
@@ -98,9 +86,12 @@ class Part:
 
 def other_parts(services: Services) -> list[Part]:
     """Where live captions and the setup page are connected."""
-    folders = Folders(services.user_data)
     return [
-        Part(setup.router(folders, lambda work: services.jobs.submit(work, uses_model=False))),
+        Part(
+            setup.router(
+                services.folders, lambda work: services.jobs.submit(work, uses_model=False)
+            )
+        ),
     ]
 
 
@@ -111,7 +102,7 @@ def create_app(
     on_ready: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Holds the data folder until it stops. Raises `AppError` when another service has it."""
-    held = DataFolderLock.acquire(services.user_data)
+    held = DataFolderLock.acquire(services.folders.data)
     clear_abandoned_work()
     services.store.recover()
 

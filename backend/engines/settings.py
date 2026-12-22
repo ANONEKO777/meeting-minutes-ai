@@ -36,19 +36,18 @@ class EngineSettings:
     whispercpp: WhisperCppFiles | None = None
     """Used when `crispasr` is None."""
     cpu: bool = False
-    ffmpeg_dir: Path | None = None
     terms: tuple[str, ...] = ()
 
 
 def build_ports(
-    settings: EngineSettings | None,
+    settings: EngineSettings,
     *,
     diarizer: tuple[Diarizer, str] | None = None,
     minutes: tuple[MinutesWriter, str] | None = None,
 ) -> Ports:
     """`diarizer` and `minutes` each come with the text that names their model and settings
     (`Ports.keys`). Raises `AppError` when nothing can recognise speech."""
-    if settings is None or not (settings.crispasr or settings.whispercpp):
+    if not (settings.crispasr or settings.whispercpp):
         raise AppError("asr_missing", "尚未安裝語音辨識模型，請先到設定下載。", status=409)
     if files := settings.crispasr:
         recognizer = CrispAsr(files.program, files.model, files.aligner, cpu=settings.cpu)
@@ -76,5 +75,4 @@ def build_ports(
             Step.MINUTES: writer_key,
         },
         terms=settings.terms,
-        ffmpeg_dir=settings.ffmpeg_dir,
     )

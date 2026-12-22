@@ -296,7 +296,7 @@ def test_live_captions_keep_a_run_waiting(tmp_path: Path) -> None:
     from backend.main import create_app, make_services
 
     engines = FakeEngines()
-    services = make_services(tmp_path / "data", engines=lambda: None, ports=engines.ports)
+    services = make_services(tmp_path / "data", ports=engines.ports)
     app = create_app(services, GuardConfig("t", frozenset({"127.0.0.1"})))
     headers = {"authorization": "Bearer t"}
     with TestClient(app, base_url="http://127.0.0.1", headers=headers) as client:
