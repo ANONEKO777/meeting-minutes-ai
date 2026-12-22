@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 
 from backend.core.errors import AppError
+from backend.core.model import Step
 from backend.engines.crispasr import CrispAsr
 from backend.engines.installed import caption_files, installed_ports
+from backend.engines.nemotron import NemotronDiarizer
 from backend.engines.whispercpp import WhisperCpp
 from backend.manager.folders import Folders
 from backend.manager.hardware import Hardware
@@ -49,6 +51,20 @@ def test_a_run_without_its_models_says_which_to_download(tmp_path: Path) -> None
     with pytest.raises(AppError) as missing:
         installed_ports(finder(tmp_path, PC), tmp_path)
     assert (missing.value.code, "Silero VAD" in missing.value.message) == ("engine_missing", True)
+
+
+def test_a_run_tells_voices_apart_once_the_model_for_it_is_installed(tmp_path: Path) -> None:
+    voices = select(PC, REGISTRY).stages[Role.DIARIZATION].model
+    for asset in select(PC, REGISTRY).assets:
+        if asset is not voices:
+            put(asset, tmp_path)
+    without = installed_ports(finder(tmp_path, PC), tmp_path)
+
+    put(voices, tmp_path)
+    with_it = installed_ports(finder(tmp_path, PC), tmp_path)
+
+    assert isinstance(with_it.diarizer, NemotronDiarizer)
+    assert with_it.keys[Step.DIARIZE] != without.keys[Step.DIARIZE]
 
 
 def test_a_run_without_the_language_model_gives_a_transcript_and_no_minutes(tmp_path: Path) -> None:

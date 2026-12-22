@@ -12,7 +12,7 @@ from backend.manager.hardware import Gpu, Hardware
 from backend.manager.platforms import Platform
 from backend.manager.profiles import Role, select
 from backend.manager.registry import REGISTRY_FILE, Asset, Device, Registry
-from backend.manager.resolve import Engine, resolve
+from backend.manager.resolve import resolve
 
 PC = Hardware(Platform.WIN_X64, Gpu("RTX 4090", 24564, "596.36"), 65536)
 MAC = Hardware(Platform.MACOS_ARM64, Gpu("Apple M3", 16384, None), 16384)
@@ -125,84 +125,3 @@ def test_a_job_this_computer_cannot_do_is_told_from_a_missing_download(tmp_path:
     folders = Folders(tmp_path)
     assert failure(Role.LIVE, folders, NO_CARD).code == "live_unavailable"
     assert failure(Role.ALIGNER, folders, MAC).code == "aligner_unavailable"
-    assert failure(Role.DIARIZATION, folders).code == "diarization_unavailable"
-
-
-def file_row(name: str, **more: int) -> dict[str, Any]:
-    url = f"https://example.com/{name}"
-    return {"name": name, "url": url, "sha256": "0" * 64, "size_bytes": 4, **more}
-
-
-def with_diarization() -> Registry:
-    """The shipped registry with rows a study could add: other files on a Mac than elsewhere, and
-    a program for the Mac only."""
-    table = shipped()
-    common = {
-        "name": "diarizer",
-        "purpose": "分辨說話者",
-        "version": "1",
-        "licenses": [
-            {"name": "MIT", "url": "https://example.com/a"},
-            {"name": "Apache-2.0", "url": "https://example.com/b"},
-        ],
-    }
-    model = {**common, "kind": "diarization"}
-    names = ["segmentation.onnx", "embedding.onnx"]
-    table["models"] += [
-        {
-            **model,
-            "id": "diarizer-onnx",
-            "platforms": ["win-x64", "linux-x64"],
-            "files": [file_row(name) for name in names],
-            "paths": names,
-            "engine": None,
-        },
-        {
-            **model,
-            "id": "diarizer-mac",
-            "platforms": ["macos-arm64"],
-            "files": [file_row("mac.tar.bz2", unpacked_bytes=8)],
-            "paths": ["mac/segmentation.onnx", "mac/embedding.onnx"],
-            "engine": "sherpa-onnx",
-        },
-    ]
-    table["runtimes"].append(
-        {
-            **common,
-            "id": "sherpa-onnx-mac",
-            "platforms": ["macos-arm64"],
-            "files": [file_row("sherpa.tar.bz2", unpacked_bytes=8)],
-            "paths": ["bin/sherpa-diarize"],
-            "engine": "sherpa-onnx",
-            "backend": "cpu",
-            "min_driver": None,
-        }
-    )
-    return tiny(table)
-
-
-def test_a_diarizer_is_added_by_data_alone_with_other_files_on_each_platform(
-    tmp_path: Path,
-) -> None:
-    registry = with_diarization()
-
-    def diarizer(hardware: Hardware) -> Engine:
-        root = tmp_path / hardware.platform
-        for asset in select(hardware, registry).assets:
-            if asset.name == "diarizer":
-                put(asset, root)
-        return resolve(Role.DIARIZATION, Folders(root), hardware=hardware, registry=registry)
-
-    for hardware in (PC, NO_CARD):
-        found = diarizer(hardware)
-        assert found.program is None
-        assert sorted(path.name for path in found.files.values()) == [
-            "embedding.onnx",
-            "segmentation.onnx",
-        ]
-        assert all(path.is_file() for path in found.files.values())
-
-    mac = diarizer(MAC)
-    assert mac.program == tmp_path / "macos-arm64/runtimes/sherpa-onnx-mac/bin/sherpa-diarize"
-    assert mac.device is Device.CPU
-    assert set(mac.files) == {"mac/segmentation.onnx", "mac/embedding.onnx"}

@@ -1,5 +1,7 @@
 // Drives the real window, page and backend together over CDP. Windows only, from a debug build.
-//   node e2e/real.mjs <exe> <wav of one voice, 16 kHz mono> <new data folder> <folder for pictures>
+//   node e2e/real.mjs <exe> <wav, 16 kHz mono> <new data folder> <folder for pictures> [people]
+// `people` is how many speak in the sound, or `auto` to let the app count them. The default is 1.
+// What MMA_SHARED_DATA lacks is downloaded through the first page.
 // Run it inside scripts/model_slot.py. MMA_SHARED_DATA names the data folder that has the models.
 // The recorder writes that same sound, so no microphone and no output of the computer is opened.
 import assert from "node:assert/strict";
@@ -8,7 +10,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { basename, extname, join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 
-const [exe, sound, data, pictures] = process.argv.slice(2).map((p) => resolve(p));
+const [exe, sound, data, pictures] = process.argv.slice(2, 6).map((p) => resolve(p));
+const people = process.argv[6] ?? "1";
 const PORT = 9348;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const ps = (script) => execFileSync("pwsh", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();
@@ -65,7 +68,14 @@ async function drive() {
 
   await page.getByTestId("new-recording").or(page.getByTestId("setup-later")).or(page.getByTestId("setup-done")).first().waitFor();
   await shot("first-start");
-  for (const name of ["setup-done", "setup-later"]) if (await page.getByTestId(name).count()) await page.getByTestId(name).click();
+  if (await page.getByTestId("download").count()) {
+    step(await page.getByTestId("download").textContent());
+    await page.getByTestId("download").click();
+    await page.getByTestId("setup-done").waitFor({ timeout: 600_000 });
+    step("the download is installed");
+    await shot("downloaded");
+    await page.getByTestId("setup-done").click();
+  }
   await page.getByTestId("import").waitFor();
   step("the page found the backend");
 
@@ -78,7 +88,7 @@ async function drive() {
       }),
     sound,
   );
-  await page.getByTestId("people").selectOption("1");
+  await page.getByTestId("people").selectOption(people === "auto" ? "" : people);
   await page.getByTestId("start-import").click();
   const row = page.locator(".meetings li", { hasText: basename(sound, extname(sound)) });
   await row.getByRole("progressbar").waitFor();
@@ -94,7 +104,11 @@ async function drive() {
   await page.locator("[data-line='0']").waitFor();
   const lines = await page.locator("[data-line]").count();
   await shot("transcript");
-  step(`${lines} lines`);
+  const voices = new Set(await page.locator("[data-line] .who").allTextContents());
+  step(`${lines} lines of ${voices.size} people`);
+  await page.getByRole("tab", { name: "會議紀錄" }).click();
+  await shot("minutes");
+  await page.getByRole("tab", { name: "逐字稿" }).click();
 
   const last = page.locator(`[data-line='${lines - 1}']`);
   await last.locator("button").first().click();
@@ -113,7 +127,7 @@ async function drive() {
   const finals = page.locator(".caption:not(.draft)");
   await until("three finished captions", async () => (await finals.count()) >= 3, 180_000);
   await shot("recording");
-  for (const text of await finals.allTextContents()) console.log(`          ${text}`);
+  step(`${await finals.count()} finished captions`);
   await page.reload();
   await page.getByTestId("rec-clock").waitFor();
   await until("the captions to come back", async () => (await finals.count()) >= 3);

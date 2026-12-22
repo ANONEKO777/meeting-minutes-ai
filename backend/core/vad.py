@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import importlib
-import os
 import threading
 import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
 
 from backend.core.audio import SAMPLE_RATE
-from backend.core.errors import AppError
 from backend.core.model import Span
+from backend.core.onnx import open_session
 from backend.core.ports import Cancelled
 
 WINDOW_SAMPLES = 512
@@ -67,23 +65,6 @@ def speech_spans(probs: Probs, total_ms: int) -> list[Span]:
     return spans
 
 
-def _open_session(model: Path) -> Any:
-    """The variable stops the uploader of the builds that have one, the call the Windows event
-    tracing. Nothing else in the app may import onnxruntime without both."""
-    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
-    ort: Any = importlib.import_module("onnxruntime")
-    ort.disable_telemetry_events()
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 1
-    options.inter_op_num_threads = 1
-    try:
-        return ort.InferenceSession(
-            model.read_bytes(), sess_options=options, providers=["CPUExecutionProvider"]
-        )
-    except Exception as exc:  # onnxruntime has no common error type of its own
-        raise AppError("vad_damaged", "語音偵測模型損壞，請重新下載。", status=409) from exc
-
-
 @dataclass(frozen=True, slots=True)
 class SileroVad:
     model: Path
@@ -91,7 +72,9 @@ class SileroVad:
     def speech(
         self, wav: Path, *, progress: Callable[[float], None], cancel: threading.Event
     ) -> list[Span]:
-        session = _open_session(self.model)
+        session = open_session(
+            self.model, threads=1, damaged="語音偵測模型損壞，請到設定重新下載。"
+        )
         state = np.zeros((2, 1, 128), dtype=np.float32)
         rate = np.array(SAMPLE_RATE, dtype=np.int64)
         context = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)

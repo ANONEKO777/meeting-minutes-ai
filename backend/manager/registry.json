@@ -122,6 +122,37 @@
       "engine": null
     },
     {
+      "id": "nemotron-3-diarization-int8",
+      "name": "Nemotron 3 Diarization",
+      "purpose": "分辨每句話是誰說的",
+      "version": "2026-12-21",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "OpenMDW-1.1",
+          "url": "https://openmdw.ai/license/1-1/"
+        }
+      ],
+      "files": [
+        {
+          "name": "sherpa-onnx-nemotron-3-diarization-int8-2026-12-21.tar.bz2",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-nemotron-3-diarization-int8-2026-12-21.tar.bz2",
+          "sha256": "cbc655c4bead88b20d4b229b84db6084631a1699170d3c8c5ea38bfa3e5ccf53",
+          "size_bytes": 67813246,
+          "unpacked_bytes": 104148861
+        }
+      ],
+      "paths": [
+        "sherpa-onnx-nemotron-3-diarization-int8-2026-12-21/nemotron-3-diarization.int8.onnx"
+      ],
+      "kind": "diarization",
+      "engine": null
+    },
+    {
       "id": "qwen3-8b-q4_k_m",
       "name": "Qwen3 8B",
       "purpose": "寫摘要、決議和待辦",

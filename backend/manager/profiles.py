@@ -21,13 +21,14 @@ from enum import StrEnum
 
 from backend.manager.hardware import Hardware
 from backend.manager.platforms import Platform
-from backend.manager.registry import Asset, Device, Kind, Model, Registry, Runtime
+from backend.manager.registry import Asset, Device, Model, Registry, Runtime
 
 WHISPER = "whisper-large-v3-turbo"
 QWEN_ASR = "qwen3-asr-1.7b-q8_0"
 QWEN_ALIGNER = "qwen3-forced-aligner-0.6b-q8_0"
 QWEN_LLM = "qwen3-8b-q4_k_m"
 SILERO = "silero-vad-onnx-v6.2.3"
+NEMOTRON = "nemotron-3-diarization-int8"
 LLM_ON_CPU_RAM_MIB = 15_000
 
 
@@ -120,14 +121,13 @@ def _stages(profile: Profile, platform: Platform, registry: Registry) -> Mapping
     gpu = _GPU_DEVICE[platform]
     asr_device = gpu if profile.recognizer_on_gpu else Device.CPU
     llm_device = gpu if profile.llm_on_gpu else Device.CPU
-    diarization = next((m for m in registry.models if m.kind is Kind.DIARIZATION), None)
     wanted: dict[Role, tuple[Model | None, Device]] = {
         Role.RECOGNIZER: (registry.model(profile.recognizer), asr_device),
         Role.ALIGNER: (registry.model(profile.aligner) if profile.aligner else None, asr_device),
         Role.LIVE: (registry.model(profile.live) if profile.live else None, asr_device),
         Role.VAD: (registry.model(SILERO), Device.CPU),
         Role.LANGUAGE_MODEL: (registry.model(QWEN_LLM), llm_device),
-        Role.DIARIZATION: (diarization, asr_device),
+        Role.DIARIZATION: (registry.model(NEMOTRON), Device.CPU),
     }
     return {
         role: _stage(

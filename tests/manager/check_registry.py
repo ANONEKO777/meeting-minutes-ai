@@ -4,7 +4,7 @@
 
 Needs the GitHub CLI. Nothing is saved. A large file is asked for a few bytes only. A zip gives its
 list of files from its end. A tar.gz gives its unpacked size from its end, and names from its first
-24 MB. That is most of the four minutes it takes.
+24 MB. That is most of the four minutes it takes. A tar.bz2 is read whole.
 """
 
 from __future__ import annotations
@@ -97,6 +97,14 @@ def contents(file: File, remote: RemoteFile) -> tuple[int, set[str]]:
     if file.name.endswith(".zip"):
         with zipfile.ZipFile(remote) as archive:  # pyright: ignore[reportArgumentType]
             return sum(i.file_size for i in archive.infolist()), set(archive.namelist())
+    if file.name.endswith(".tar.bz2"):
+        request = urllib.request.Request(file.url, headers=AGENT)
+        with (
+            urllib.request.urlopen(request, timeout=120) as reply,
+            tarfile.open(fileobj=reply, mode="r|bz2") as archive,
+        ):
+            entries = [(entry.name, entry.size) for entry in archive]
+        return sum(size for _, size in entries), {name for name, _ in entries}
     remote.seek(-4, io.SEEK_END)
     unpacked = int.from_bytes(remote.read(4), "little")
     remote.seek(0)

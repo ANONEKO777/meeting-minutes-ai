@@ -7,7 +7,8 @@ from pathlib import Path
 
 from backend.core.errors import AppError
 from backend.core.pipeline import Ports
-from backend.core.ports import MinutesWriter
+from backend.core.ports import Diarizer, MinutesWriter
+from backend.engines.nemotron import SETTINGS_KEY, NemotronDiarizer
 from backend.engines.settings import CrispAsrFiles, EngineSettings, WhisperCppFiles, build_ports
 from backend.live.service import LiveFiles
 from backend.llm.server import LlamaSetup
@@ -23,15 +24,26 @@ Find = Callable[[Role], Engine]
 def installed_ports(find: Find, logs: Path) -> Ports:
     """Raises `AppError` when a program or model that every run needs is not installed. Without the
     language model a run still gives a transcript, and skips the minutes."""
-    return build_ports(_speech(find), minutes=_minutes(find, logs))
+    return build_ports(_speech(find), diarizer=_diarizer(find), minutes=_minutes(find, logs))
 
 
-def _minutes(find: Find, logs: Path) -> tuple[MinutesWriter, str] | None:
+def _diarizer(find: Find) -> tuple[Diarizer, str] | None:
+    engine = _installed(find, Role.DIARIZATION)
+    return engine and (NemotronDiarizer(engine.model), f"{engine.identity}|{SETTINGS_KEY}")
+
+
+def _installed(find: Find, role: Role) -> Engine | None:
     try:
-        engine = find(Role.LANGUAGE_MODEL)
+        return find(role)
     except AppError as exc:
         if exc.code != "engine_missing":
             raise
+        return None
+
+
+def _minutes(find: Find, logs: Path) -> tuple[MinutesWriter, str] | None:
+    engine = _installed(find, Role.LANGUAGE_MODEL)
+    if engine is None:
         return None
     assert engine.context_tokens is not None
     setup = LlamaSetup(

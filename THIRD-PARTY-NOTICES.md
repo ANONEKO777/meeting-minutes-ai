@@ -45,6 +45,7 @@ Some of these parts ask for more than a notice:
 - **lxml** (BSD-3-Clause) contains GNU libiconv (LGPL-2.1-or-later). The source of both is in `lxml/` of the source archive.
 - **NumPy** (BSD-3-Clause) brings libgfortran (GPL-3.0-or-later with the GCC Runtime Library Exception) and libquadmath (LGPL-2.1-or-later) into the Linux app. The source of both is in `gcc-runtime/` of the source archive.
 - **opencc-purepy** (MIT) carries dictionaries of OpenCC under Apache-2.0.
+- `backend/engines/nemotron.py` is ported from `nemotron-diarization.cc` of sherpa-onnx (Apache-2.0, Copyright 2026 Xiaomi Corporation and Pingfeng Luo), https://github.com/k2-fsa/sherpa-onnx. It was rewritten in Python with NumPy, and the choice of voices at the end is changed.
 
 These libraries are separate files in the `backend/_internal` folder, except libiconv, which is linked into lxml. You may replace them with your own builds.
 

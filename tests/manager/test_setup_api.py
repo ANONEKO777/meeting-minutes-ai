@@ -129,7 +129,7 @@ def test_size_licence_and_source_are_shown_before_anything_is_fetched(
     assert reply["profile"]["id"] == "large"
     assert reply["profile"]["roles"]["live"] == "qwen3-asr-1.7b-q8_0"
     assert reply["folder"] == str(tmp_path / "data")
-    assert len(reply["models"]) == 6
+    assert len(reply["models"]) == 7
     for row in reply["models"]:
         assert row["state"] == "missing"
         assert row["size_bytes"] > 0

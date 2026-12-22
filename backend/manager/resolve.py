@@ -40,8 +40,6 @@ def _unavailable(role: Role) -> AppError:
     match role:
         case Role.LIVE:
             text = "這台電腦不能在會議中顯示即時字幕。錄音停止後仍會產生逐字稿。"
-        case Role.DIARIZATION:
-            text = "這個版本還沒有分辨說話者的模型。"
         case _:
             text = "這台電腦的設定不需要這個元件。"
     return AppError(f"{role}_unavailable", text, status=409)

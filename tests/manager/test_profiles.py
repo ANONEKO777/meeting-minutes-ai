@@ -161,6 +161,7 @@ def test_a_large_windows_card_runs_everything_on_cuda() -> None:
             "aligner": ("qwen3-forced-aligner-0.6b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "live": ("qwen3-asr-1.7b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
+            "diarization": ("nemotron-3-diarization-int8", None, "cpu"),
             "language_model": ("qwen3-8b-q4_k_m", llama, "cuda"),
         },
     )
@@ -176,6 +177,7 @@ def test_a_small_mac_recognises_on_metal_and_writes_with_the_gpu_off() -> None:
             "recognizer": whisper,
             "live": ("whisper-large-v3-turbo", "crispasr-v0.8.49-macos-metal", "metal"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
+            "diarization": ("nemotron-3-diarization-int8", None, "cpu"),
             "language_model": ("qwen3-8b-q4_k_m", "llama.cpp-b12068-macos-metal", "cpu"),
         },
     )
@@ -195,6 +197,7 @@ def test_without_a_card_everything_runs_on_the_cpu_and_live_captions_are_said_to
         {
             "recognizer": ("whisper-large-v3-turbo", f"whispercpp-b5454-{name}-cpu", "cpu"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
+            "diarization": ("nemotron-3-diarization-int8", None, "cpu"),
             "language_model": ("qwen3-8b-q4_k_m", f"llama.cpp-b12068-{name}-cpu", "cpu"),
         },
     )
