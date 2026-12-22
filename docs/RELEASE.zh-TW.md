@@ -130,7 +130,7 @@ uv run python scripts/release/version.py --set 0.2.0
 ### 3. 核准簽章
 
 1. 打開 https://github.com/ANONEKO777/meeting-minutes-ai/actions ，點進這次的 `release` 流程。
-2. 等測試、打包和試裝都完成。免費的 Mac 機器有時要排隊，等很久是正常的。
+2. 等測試、打包和試裝都完成。如果有工作變成紅色，看最後一節「出問題的時候」。
 3. 流程停在 `sign` 時，按「Review deployments」，勾選 `release`，按「Approve and deploy」。
 
 請在 **5 天內**核准，打包好的檔案只保留這麼久。過期後才核准的話，流程會失敗，這時在流程頁面按「Re-run all jobs」重新打包。
@@ -160,7 +160,9 @@ uv run python scripts/release/version.py --set 0.2.0
 
 ## 出問題的時候
 
-**流程在簽章之前失敗。** 還沒有任何東西公開。修好問題並推送到 `main`，再刪掉標籤重打：
+**Mac 的工作顯示 `The job was not acquired by Runner`。** 免費的 Mac 機器排了 15 分鐘還輪不到，GitHub 就放棄了。程式沒有問題。在流程頁面按「Re-run failed jobs」，只會重跑沒完成的部分，不用重打標籤。
+
+**流程因為別的原因在簽章之前失敗。** 還沒有任何東西公開。修好問題並推送到 `main`，再刪掉標籤重打：
 
 ```powershell
 git push origin :refs/tags/v0.2.0
