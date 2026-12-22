@@ -3,9 +3,9 @@
 # again: what is done is skipped. From the repository root, in Git Bash.
 #   sh scripts/m0/asr/resume.sh
 # Small and large programs queue side by side, so a large one that waits for memory does not hold
-# up a small one. Host memory asked for: whisper peaks at 0.5 GB. Qwen3-ASR holds 0.6 GB once it is
-# loaded; it peaks at 2.7 GB for the seconds in which the model file is mapped. The 3.5 GB of the
-# CPU runs is an estimate, because nobody has measured them.
+# up a small one. Host memory asked for: whisper peaks at 0.5 GB. Qwen3-ASR and
+# TEA-ASR are capped at 1 GB (engines.py), because they map the whole model file while they load.
+# The 3.5 GB of the CPU runs is an estimate, because nobody has measured them.
 note=$(mktemp)
 run() {
   sh scripts/m0/asr/run.sh "$@" || echo "  exit $?: $*" >> "$note"
@@ -20,19 +20,19 @@ small() {
   run 0.7 recognise.py alimeeting whisper-pause
 }
 large() {
-  run 1.5 recognise.py alimeeting qwen
-  run 1.5 recognise.py alimeeting tea
-  run 1.5 recognise.py alimeeting qwen-align
-  run 1.5 recognise.py alimeeting qwen-pause
+  run 1.0 recognise.py alimeeting qwen
+  run 1.0 recognise.py alimeeting tea
+  run 1.0 recognise.py alimeeting qwen-align
+  run 1.0 recognise.py alimeeting qwen-pause
   for terms in "" "--terms own" "--terms own-tw" "--terms other"; do
-    run 1.5 recognise.py synthetic qwen $terms
+    run 1.0 recognise.py synthetic qwen $terms
   done
-  run 1.5 recognise.py alimeeting qwen --terms own
-  run 1.5 recognise.py synthetic tea
-  run 1.5 recognise.py synthetic tea --terms own-tw
-  run 1.5 recognise.py aishell4 qwen
-  run 1.5 recognise.py aishell4 tea
-  run 1.5 speed.py whisper qwen qwen-align
+  run 1.0 recognise.py alimeeting qwen --terms own
+  run 1.0 recognise.py synthetic tea
+  run 1.0 recognise.py synthetic tea --terms own-tw
+  run 1.0 recognise.py aishell4 qwen
+  run 1.0 recognise.py aishell4 tea
+  run 1.0 speed.py whisper qwen qwen-align
   run 3.5 speed.py --rounds 1 --minutes 2 whisper-cpu qwen-cpu
 }
 small &

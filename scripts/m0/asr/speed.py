@@ -50,7 +50,7 @@ def main() -> int:
             for i, (start, end) in enumerate(PLANS[CONFIGS[name].plan](probs, len(samples) // 16)):
                 pieces.append(f"{name}{i:04d}")
                 save_wav(folder / f"{pieces[-1]}.wav", samples[start * 16 : end * 16])
-            cost = run(command(CONFIGS[name], pieces, None), folder)
+            cost = run(command(CONFIGS[name], pieces, None), folder, cap_host=not CONFIGS[name].cpu)
             chars = sum(len(h.text) for p in pieces for h in parse(folder / f"{p}.json", 0))
             if not chars:
                 raise RuntimeError(f"{name} wrote no text")

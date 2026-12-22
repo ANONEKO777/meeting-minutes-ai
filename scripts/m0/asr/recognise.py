@@ -1,10 +1,11 @@
 """Recognise every window with one configuration and keep the text and its times.
 
-    sh scripts/m0/asr/run.sh 2.7 alimeeting qwen
-    sh scripts/m0/asr/run.sh 0.7 synthetic whisper --terms own
+    sh scripts/m0/asr/run.sh 1.0 recognise.py alimeeting qwen
+    sh scripts/m0/asr/run.sh 0.7 recognise.py synthetic whisper-served --terms own
 
 A call does one input, keeps it and says whether more are left, so no run holds the model slot
-for long and a stopped one goes on where it was.
+for long. The engines write each chunk's JSON as soon as it is done, and those files stay in
+`partial/` until the input is complete, so a stopped call goes on at the chunk where it was.
 
 `--terms own` gives the engine the meeting's own term list in Simplified characters, `own-tw` the
 same in Traditional ones, and `other` the list of another meeting, which shows what a wrong list
@@ -14,8 +15,9 @@ does. `terms.py` makes the lists.
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
 import sys
-import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -61,6 +63,15 @@ def terms_of(windows: list[Window], window: Window, whose: str | None) -> str | 
     return convert(joined, "s2tw" if whose == "own-tw" else "t2s")
 
 
+def is_whole(path: Path) -> bool:
+    """Whether an engine finished this file. A stopped one can leave half a JSON behind."""
+    try:
+        json.loads(path.read_bytes().decode("utf-8", errors="replace"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("corpus")
@@ -82,28 +93,30 @@ def main() -> int:
     now = left[: options.at_once]
     # One program for each term list, and one for all the inputs when there is none.
     groups = [[item] for item in now] if options.terms else [now]
-    with tempfile.TemporaryDirectory(prefix="run-", dir=OUT) as raw_folder:
-        folder = Path(raw_folder)
-        for group in groups:
-            pieces = [
-                (f"{w.id}.{k}", piece, chunk)
-                for w, k in group
-                for piece, chunk in cut(w, k, config.plan, folder)
-            ]
+    folder = OUT / "partial" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for group in groups:
+        pieces = [
+            (f"{w.id}.{k}", piece, chunk)
+            for w, k in group
+            for piece, chunk in cut(w, k, config.plan, folder)
+        ]
+        missing = [piece for _, piece, _ in pieces if not is_whole(folder / f"{piece}.json")]
+        if missing:
             terms = terms_of(windows, group[0][0], options.terms)
-            cost = run(command(config, [piece for _, piece, _ in pieces], terms), folder)
-            for key, piece, (start, end) in pieces:
-                heard.setdefault(key, []).extend(parse(folder / f"{piece}.json", start))
-                kept["audio_ms"] += end - start
+            cost = run(command(config, missing, terms), folder, cap_host=not config.cpu)
             kept["costs"].append(asdict(cost))
             print(
-                f"{name}: {len(pieces)} chunks in {cost.wall_s:.0f} s, host memory "
-                f"{cost.host_mean_mib:.0f} MiB on average, {cost.host_peak_mib:.0f} at most, "
-                f"{cost.host_high_s:.0f} s over what was asked"
+                f"{name}: {len(missing)} of {len(pieces)} chunks in {cost.wall_s:.0f} s, host "
+                f"memory {cost.host_mean_mib:.0f} MiB on average, {cost.host_peak_mib:.0f} at most"
             )
             if cost.complaints:
                 print("  ", cost.complaints)
+        for key, piece, (start, end) in pieces:
+            heard.setdefault(key, []).extend(parse(folder / f"{piece}.json", start))
+            kept["audio_ms"] += end - start
     save_run(name, {"config": options.config, **kept}, heard)
+    shutil.rmtree(folder)
     return MORE if len(left) > len(now) else 0
 
 

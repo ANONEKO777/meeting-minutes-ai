@@ -86,10 +86,9 @@ def command(config: Config, names: list[str], terms: str | None) -> list[str]:
 class Cost:
     wall_s: float
     host_peak_mib: float
-    """Peak working set. For CrispASR most of it is the model file, mapped only while it loads."""
+    """Peak working set. CrispASR maps the whole model file while it loads, so without a cap this is
+    the size of the model."""
     host_mean_mib: float
-    host_high_s: float
-    """Seconds with a working set over 1.5 GB, what the queue is asked for."""
     gpu_baseline_mib: int
     gpu_peak_mib: int
     gpu_load_pct: float
@@ -105,7 +104,7 @@ class _Counters(ctypes.Structure):
     ]
 
 
-HOST_ASKED_MIB = 1536
+HOST_CAP_MIB = 1024
 STEP_S = 0.1
 
 
@@ -118,6 +117,17 @@ def _host_mib(process: subprocess.Popen[bytes]) -> tuple[float, float]:
     return counters.ws / 2**20, counters.peak_ws / 2**20
 
 
+def _cap_host(process: subprocess.Popen[bytes]) -> None:
+    """Let the program hold 1 GB of host memory at most. Pages of the mapped model file that it has
+    copied to the GPU then go back to the system at once, not when loading ends."""
+    handle = wintypes.HANDLE(int(getattr(process, "_handle")))  # noqa: B009
+    low, high = ctypes.c_size_t(64 * 2**20), ctypes.c_size_t(HOST_CAP_MIB * 2**20)
+    hard_high, soft_low = 4, 2
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    if not kernel.SetProcessWorkingSetSizeEx(handle, low, high, hard_high | soft_low):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 _QUERY = ["nvidia-smi", "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"]
 
 
@@ -128,7 +138,7 @@ def _gpu_now() -> tuple[int, int]:
     return int(used), int(load)
 
 
-def run(line: list[str], folder: Path) -> Cost:
+def run(line: list[str], folder: Path, *, cap_host: bool) -> Cost:
     """Run one program to its end. A non-zero exit is an error, never a fast result."""
     baseline = int(statistics.median(_gpu_now()[0] for _ in range(3)))
     samples: list[tuple[int, int]] = []
@@ -145,6 +155,8 @@ def run(line: list[str], folder: Path) -> Cost:
     with (folder / "stderr.txt").open("wb") as log:
         started = time.perf_counter()
         process = subprocess.Popen(line, cwd=folder, stdout=subprocess.DEVNULL, stderr=log)
+        if cap_host:
+            _cap_host(process)
         held: list[float] = []
         while process.poll() is None:
             held.append(_host_mib(process)[0])
@@ -160,7 +172,6 @@ def run(line: list[str], folder: Path) -> Cost:
         wall,
         _host_mib(process)[1],
         statistics.fmean(held),
-        STEP_S * sum(h > HOST_ASKED_MIB for h in held),
         baseline,
         max(used for used, _ in samples),
         statistics.fmean(load for _, load in samples),
