@@ -1,0 +1,36 @@
+{
+  "lxml": {
+    "version": "6.2.1",
+    "comment": "lxml's wheels have GNU libiconv linked in. The versions are in .github/workflows/wheels.yml of lxml at this version: 1.18 in the macOS and Linux wheels, 1.19 in the Windows wheel.",
+    "libiconv": [
+      {
+        "name": "libiconv-1.18.tar.gz",
+        "sha256": "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8"
+      },
+      {
+        "name": "libiconv-1.19.tar.gz",
+        "sha256": "88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6"
+      }
+    ],
+    "from": "https://ftp.gnu.org/gnu/libiconv"
+  },
+  "gcc_runtime": {
+    "comment": "NumPy's Linux wheel carries two libraries of GCC. The build id of the file tells which Red Hat package it came from.",
+    "from": [
+      "https://vault.centos.org/7.9.2009/os/Source/SPackages",
+      "https://archive.kernel.org/centos-vault/7.9.2009/os/Source/SPackages"
+    ],
+    "libraries": {
+      "libgfortran": {
+        "build_id": "5bbe74eb6855e0a2c043c0bec2f484bf3e9f14c0",
+        "name": "gcc-libraries-8.3.1-2.1.1.el7.src.rpm",
+        "sha256": "cf2a1d2c2e5a56eb2e495c2638e64769b73db07555e1f7ce34cbd9feff6891f5"
+      },
+      "libquadmath": {
+        "build_id": "549b4c82347785459571c79239872ad31509dcf4",
+        "name": "gcc-4.8.5-44.el7.src.rpm",
+        "sha256": "642c4085f6af9565e39583e54a9d7a5d9e6b93dd8c8e9474aec8a892d6c7aa36"
+      }
+    }
+  }
+}

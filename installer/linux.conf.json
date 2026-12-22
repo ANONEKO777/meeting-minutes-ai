@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "resources": {
+      "../../installer/build/backend/": "backend/",
+      "../../installer/build/tools/linux/ffmpeg/": "ffmpeg/",
+      "../../installer/build/tools/linux/runtimes/": "runtimes/",
+      "../../installer/build/licenses/": "licenses/",
+      "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    },
+    "linux": {
+      "deb": {
+        "recommends": ["libvulkan1", "fonts-noto-cjk"],
+        "files": {
+          "/usr/share/doc/meeting-minutes-ai/copyright": "../../installer/linux/copyright"
+        }
+      }
+    }
+  }
+}
