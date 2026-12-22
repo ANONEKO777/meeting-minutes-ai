@@ -1,0 +1,615 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "id": "whisper-large-v3-turbo",
+      "name": "Whisper large-v3-turbo",
+      "purpose": "把語音轉成文字",
+      "version": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/openai/whisper/blob/main/LICENSE"
+        }
+      ],
+      "files": [
+        {
+          "name": "ggml-large-v3-turbo.bin",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+          "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+          "size_bytes": 1624555275
+        }
+      ],
+      "paths": [
+        "ggml-large-v3-turbo.bin"
+      ],
+      "kind": "asr",
+      "engine": "whispercpp"
+    },
+    {
+      "id": "qwen3-asr-1.7b-q8_0",
+      "name": "Qwen3-ASR 1.7B",
+      "purpose": "把語音轉成文字，中文較準",
+      "version": "674df5d44b50a63e7102a18895ed20e3f91de301",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "Apache-2.0",
+          "url": "https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF"
+        }
+      ],
+      "files": [
+        {
+          "name": "qwen3-asr-1.7b-q8_0.gguf",
+          "url": "https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF/resolve/674df5d44b50a63e7102a18895ed20e3f91de301/qwen3-asr-1.7b-q8_0.gguf",
+          "sha256": "9851ab996591a2d0cb0efb216002764b509c86bd40c95e613d7b65b8e69c8a6e",
+          "size_bytes": 2506723200
+        }
+      ],
+      "paths": [
+        "qwen3-asr-1.7b-q8_0.gguf"
+      ],
+      "kind": "asr",
+      "engine": "crispasr"
+    },
+    {
+      "id": "qwen3-forced-aligner-0.6b-q8_0",
+      "name": "Qwen3 Forced Aligner 0.6B",
+      "purpose": "找出每個字的時間",
+      "version": "1ec5110602ccab18c878ddebedab0891e290a95c",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "Apache-2.0",
+          "url": "https://huggingface.co/cstr/qwen3-forced-aligner-0.6b-GGUF"
+        }
+      ],
+      "files": [
+        {
+          "name": "qwen3-forced-aligner-0.6b-q8_0.gguf",
+          "url": "https://huggingface.co/cstr/qwen3-forced-aligner-0.6b-GGUF/resolve/1ec5110602ccab18c878ddebedab0891e290a95c/qwen3-forced-aligner-0.6b-q8_0.gguf",
+          "sha256": "539df5dd0fe1721e378ac13bfac9a26b1260dafb62d892c518c1f21244762636",
+          "size_bytes": 985594624
+        }
+      ],
+      "paths": [
+        "qwen3-forced-aligner-0.6b-q8_0.gguf"
+      ],
+      "kind": "aligner",
+      "engine": "crispasr"
+    },
+    {
+      "id": "silero-vad-onnx-v6.2.3",
+      "name": "Silero VAD",
+      "purpose": "找出有人說話的段落",
+      "version": "v6.2.3",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/snakers4/silero-vad/blob/v6.2.3/LICENSE"
+        }
+      ],
+      "files": [
+        {
+          "name": "silero_vad.onnx",
+          "url": "https://github.com/snakers4/silero-vad/raw/v6.2.3/src/silero_vad/data/silero_vad.onnx",
+          "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+          "size_bytes": 2327524
+        }
+      ],
+      "paths": [
+        "silero_vad.onnx"
+      ],
+      "kind": "vad",
+      "engine": null
+    },
+    {
+      "id": "qwen3-8b-q4_k_m",
+      "name": "Qwen3 8B",
+      "purpose": "寫摘要、決議和待辦",
+      "version": "7c41481f57cb95916b40956ab2f0b139b296d974",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "Apache-2.0",
+          "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF"
+        }
+      ],
+      "files": [
+        {
+          "name": "Qwen3-8B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
+          "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+          "size_bytes": 5027783488
+        }
+      ],
+      "paths": [
+        "Qwen3-8B-Q4_K_M.gguf"
+      ],
+      "kind": "llm",
+      "engine": "llama.cpp"
+    }
+  ],
+  "runtimes": [
+    {
+      "id": "crispasr-v0.8.49-win-cuda",
+      "name": "CrispASR（NVIDIA 顯示卡）",
+      "purpose": "執行 Qwen3-ASR 的程式",
+      "version": "v0.8.49",
+      "platforms": [
+        "win-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/CrispStrobe/CrispASR/blob/v0.8.49/LICENSE"
+        },
+        {
+          "name": "BSD-3-Clause",
+          "url": "https://spdx.org/licenses/BSD-3-Clause.html"
+        },
+        {
+          "name": "Apache-2.0",
+          "url": "https://spdx.org/licenses/Apache-2.0.html"
+        },
+        {
+          "name": "MIT-0",
+          "url": "https://spdx.org/licenses/MIT-0.html"
+        },
+        {
+          "name": "NVIDIA CUDA EULA",
+          "url": "https://docs.nvidia.com/cuda/eula/index.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "crispasr-windows-x86_64-cuda.zip",
+          "url": "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.49/crispasr-windows-x86_64-cuda.zip",
+          "sha256": "c627c46b51e2b2f21a55c55a71f19fab954fc40089e8ded852005fc1a196637c",
+          "size_bytes": 786801567,
+          "unpacked_bytes": 1058635785
+        }
+      ],
+      "paths": [
+        "crispasr-windows-x86_64-cuda/crispasr.exe"
+      ],
+      "engine": "crispasr",
+      "backend": "cuda",
+      "min_driver": "570.65"
+    },
+    {
+      "id": "llama.cpp-b12068-win-cpu",
+      "name": "llama.cpp（CPU）",
+      "purpose": "執行語言模型的程式",
+      "version": "b12068",
+      "platforms": [
+        "win-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/llama.cpp/blob/b12068/LICENSE"
+        },
+        {
+          "name": "Apache-2.0 WITH LLVM-exception",
+          "url": "https://spdx.org/licenses/LLVM-exception.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "llama-b12068-bin-win-cpu-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12068/llama-b12068-bin-win-cpu-x64.zip",
+          "sha256": "0d7099439d489de2921e23c16a27cc432e48ad14d6fe80406187368b3928ce43",
+          "size_bytes": 24609139,
+          "unpacked_bytes": 63596317
+        }
+      ],
+      "paths": [
+        "llama-server.exe"
+      ],
+      "engine": "llama.cpp",
+      "backend": "cpu",
+      "min_driver": null
+    },
+    {
+      "id": "llama.cpp-b12068-win-cuda12.4",
+      "name": "llama.cpp（NVIDIA 顯示卡）",
+      "purpose": "執行語言模型的程式",
+      "version": "b12068",
+      "platforms": [
+        "win-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/llama.cpp/blob/b12068/LICENSE"
+        },
+        {
+          "name": "Apache-2.0 WITH LLVM-exception",
+          "url": "https://spdx.org/licenses/LLVM-exception.html"
+        },
+        {
+          "name": "NVIDIA CUDA EULA",
+          "url": "https://docs.nvidia.com/cuda/eula/index.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "llama-b12068-bin-win-cuda-12.4-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12068/llama-b12068-bin-win-cuda-12.4-x64.zip",
+          "sha256": "2660e3fc5644985a88b9616cf3c32857f2b3ad612c0149de0154bb7095d76711",
+          "size_bytes": 286852067,
+          "unpacked_bytes": 670995229
+        },
+        {
+          "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12068/cudart-llama-bin-win-cuda-12.4-x64.zip",
+          "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+          "size_bytes": 391443627,
+          "unpacked_bytes": 574138880
+        }
+      ],
+      "paths": [
+        "llama-server.exe",
+        "cudart64_12.dll"
+      ],
+      "engine": "llama.cpp",
+      "backend": "cuda",
+      "min_driver": "551.61"
+    },
+    {
+      "id": "whispercpp-b5454-win-cuda12.4",
+      "name": "whisper.cpp（NVIDIA 顯示卡）",
+      "purpose": "執行 Whisper 的程式",
+      "version": "b5454",
+      "platforms": [
+        "win-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/b5454/LICENSE"
+        },
+        {
+          "name": "Zlib",
+          "url": "https://spdx.org/licenses/Zlib.html"
+        },
+        {
+          "name": "NVIDIA CUDA EULA",
+          "url": "https://docs.nvidia.com/cuda/eula/index.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "whisper-bin-win-cuda-12.4.0-x64.zip",
+          "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-win-cuda-12.4.0-x64.zip",
+          "sha256": "afef0b881c500958921c3f5523b50e59ee2ec9b6f5cbd25b324c51ed308a957a",
+          "size_bytes": 684913404,
+          "unpacked_bytes": 1217620480
+        }
+      ],
+      "paths": [
+        "Release/whisper-cli.exe"
+      ],
+      "engine": "whispercpp",
+      "backend": "cuda",
+      "min_driver": "551.61"
+    },
+    {
+      "id": "whispercpp-b5454-win-cpu",
+      "name": "whisper.cpp（CPU）",
+      "purpose": "執行 Whisper 的程式",
+      "version": "b5454",
+      "platforms": [
+        "win-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/b5454/LICENSE"
+        },
+        {
+          "name": "Zlib",
+          "url": "https://spdx.org/licenses/Zlib.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "whisper-bin-x64.zip",
+          "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip",
+          "sha256": "6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb",
+          "size_bytes": 8928640,
+          "unpacked_bytes": 23147520
+        }
+      ],
+      "paths": [
+        "Release/whisper-cli.exe"
+      ],
+      "engine": "whispercpp",
+      "backend": "cpu",
+      "min_driver": null
+    },
+    {
+      "id": "crispasr-v0.8.49-macos-metal",
+      "name": "CrispASR（Apple 晶片）",
+      "purpose": "執行 Qwen3-ASR 的程式",
+      "version": "v0.8.49",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/CrispStrobe/CrispASR/blob/v0.8.49/LICENSE"
+        },
+        {
+          "name": "BSD-3-Clause",
+          "url": "https://spdx.org/licenses/BSD-3-Clause.html"
+        },
+        {
+          "name": "Apache-2.0",
+          "url": "https://spdx.org/licenses/Apache-2.0.html"
+        },
+        {
+          "name": "MIT-0",
+          "url": "https://spdx.org/licenses/MIT-0.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "crispasr-macos-arm64.tar.gz",
+          "url": "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.49/crispasr-macos-arm64.tar.gz",
+          "sha256": "53fa0b1addeacaafd05f8b0cd10cad6e8f44cbe302be3bd07fdf7fce2eff27ec",
+          "size_bytes": 18165415,
+          "unpacked_bytes": 46850048
+        }
+      ],
+      "paths": [
+        "crispasr-macos-arm64/crispasr"
+      ],
+      "engine": "crispasr",
+      "backend": "metal",
+      "min_driver": null
+    },
+    {
+      "id": "llama.cpp-b12068-macos-metal",
+      "name": "llama.cpp（Apple 晶片）",
+      "purpose": "執行語言模型的程式",
+      "version": "b12068",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/llama.cpp/blob/b12068/LICENSE"
+        },
+        {
+          "name": "Apache-2.0 WITH LLVM-exception",
+          "url": "https://spdx.org/licenses/LLVM-exception.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "llama-b12068-bin-macos-arm64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12068/llama-b12068-bin-macos-arm64.tar.gz",
+          "sha256": "0b12600a3f04acc4d74e876cbe4ca70be8fe04093bb19d825828bb4f49048936",
+          "size_bytes": 16548390,
+          "unpacked_bytes": 41911296
+        }
+      ],
+      "paths": [
+        "llama-b12068/llama-server"
+      ],
+      "engine": "llama.cpp",
+      "backend": "metal",
+      "min_driver": null
+    },
+    {
+      "id": "whispercpp-b5454-macos-metal",
+      "name": "whisper.cpp（Apple 晶片）",
+      "purpose": "執行 Whisper 的程式",
+      "version": "b5454",
+      "platforms": [
+        "macos-arm64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/b5454/LICENSE"
+        }
+      ],
+      "files": [],
+      "paths": [
+        "whisper-cli"
+      ],
+      "engine": "whispercpp",
+      "backend": "metal",
+      "min_driver": null
+    },
+    {
+      "id": "crispasr-v0.8.49-linux-vulkan",
+      "name": "CrispASR（顯示卡）",
+      "purpose": "執行 Qwen3-ASR 的程式",
+      "version": "v0.8.49",
+      "platforms": [
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/CrispStrobe/CrispASR/blob/v0.8.49/LICENSE"
+        },
+        {
+          "name": "BSD-3-Clause",
+          "url": "https://spdx.org/licenses/BSD-3-Clause.html"
+        },
+        {
+          "name": "Apache-2.0",
+          "url": "https://spdx.org/licenses/Apache-2.0.html"
+        },
+        {
+          "name": "MIT-0",
+          "url": "https://spdx.org/licenses/MIT-0.html"
+        },
+        {
+          "name": "GPL-3.0-or-later WITH GCC-exception-3.1",
+          "url": "https://spdx.org/licenses/GCC-exception-3.1.html"
+        },
+        {
+          "name": "LGPL-2.1-or-later",
+          "url": "https://spdx.org/licenses/LGPL-2.1-or-later.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "crispasr-linux-x86_64-vulkan.tar.gz",
+          "url": "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.49/crispasr-linux-x86_64-vulkan.tar.gz",
+          "sha256": "aaeaf1d20739949fdc00a87d2173640f0a5e88bfb0e86462dc89a2a1b14e89d2",
+          "size_bytes": 71123343,
+          "unpacked_bytes": 210851840
+        }
+      ],
+      "paths": [
+        "crispasr-linux-x86_64-vulkan/crispasr"
+      ],
+      "engine": "crispasr",
+      "backend": "vulkan",
+      "min_driver": null
+    },
+    {
+      "id": "llama.cpp-b12068-linux-vulkan",
+      "name": "llama.cpp（顯示卡）",
+      "purpose": "執行語言模型的程式",
+      "version": "b12068",
+      "platforms": [
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/llama.cpp/blob/b12068/LICENSE"
+        },
+        {
+          "name": "Apache-2.0 WITH LLVM-exception",
+          "url": "https://spdx.org/licenses/LLVM-exception.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "llama-b12068-bin-ubuntu-vulkan-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12068/llama-b12068-bin-ubuntu-vulkan-x64.tar.gz",
+          "sha256": "2e02b9f0b7883a08d0ef9506a50bb24a669b0a4390d38de4dd39e080b360a4cd",
+          "size_bytes": 35740324,
+          "unpacked_bytes": 99133440
+        }
+      ],
+      "paths": [
+        "llama-b12068/llama-server"
+      ],
+      "engine": "llama.cpp",
+      "backend": "vulkan",
+      "min_driver": null
+    },
+    {
+      "id": "llama.cpp-b12068-linux-cpu",
+      "name": "llama.cpp（CPU）",
+      "purpose": "執行語言模型的程式",
+      "version": "b12068",
+      "platforms": [
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/llama.cpp/blob/b12068/LICENSE"
+        },
+        {
+          "name": "Apache-2.0 WITH LLVM-exception",
+          "url": "https://spdx.org/licenses/LLVM-exception.html"
+        }
+      ],
+      "files": [
+        {
+          "name": "llama-b12068-bin-ubuntu-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12068/llama-b12068-bin-ubuntu-x64.tar.gz",
+          "sha256": "b24315bd9efc79bee5df80bf8f8f3528f7962940681f80ad9fcc10e5ff6b20b5",
+          "size_bytes": 22934017,
+          "unpacked_bytes": 57937920
+        }
+      ],
+      "paths": [
+        "llama-b12068/llama-server"
+      ],
+      "engine": "llama.cpp",
+      "backend": "cpu",
+      "min_driver": null
+    },
+    {
+      "id": "whispercpp-b5454-linux-vulkan",
+      "name": "whisper.cpp（顯示卡）",
+      "purpose": "執行 Whisper 的程式",
+      "version": "b5454",
+      "platforms": [
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/b5454/LICENSE"
+        }
+      ],
+      "files": [],
+      "paths": [
+        "whisper-cli"
+      ],
+      "engine": "whispercpp",
+      "backend": "vulkan",
+      "min_driver": null
+    },
+    {
+      "id": "whispercpp-b5454-linux-cpu",
+      "name": "whisper.cpp（CPU）",
+      "purpose": "執行 Whisper 的程式",
+      "version": "b5454",
+      "platforms": [
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "MIT",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/b5454/LICENSE"
+        }
+      ],
+      "files": [],
+      "paths": [
+        "whisper-cli"
+      ],
+      "engine": "whispercpp",
+      "backend": "cpu",
+      "min_driver": null
+    }
+  ]
+}
