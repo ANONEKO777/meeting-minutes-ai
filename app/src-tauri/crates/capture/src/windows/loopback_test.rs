@@ -199,10 +199,17 @@ fn process_loopback_does_not_hear_another_program() {
     let folder = tempfile::tempdir().unwrap();
     let mut recorded = Player::start(&["4"]);
     let session = record(folder.path(), [None, recorded.source()]);
-    thread::sleep(Duration::from_millis(3000));
     let id = recorded.0.id().to_string();
-    let apps = crate::list_sources().unwrap().apps;
-    assert!(apps.iter().any(|app| app.id == id && app.playing));
+    let playing = || {
+        let apps = crate::list_sources().unwrap().apps;
+        apps.into_iter()
+            .find(|app| app.id == id)
+            .map(|app| app.playing)
+    };
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(playing(), Some(true));
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(playing(), Some(false), "listed also during its pause");
 
     let mut other = Player::start(&["2"]);
     let (heard, _) = (recorded.heard(), other.heard());
