@@ -12,3 +12,7 @@ serde = { version = "1", features = ["derive"] }
 [dev-dependencies]
 serde_json = "1"
 tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The PulseAudio protocol in Rust. It links no library of the system.
+pulseaudio = "0.3.2"
