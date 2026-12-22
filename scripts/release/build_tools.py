@@ -144,9 +144,11 @@ def download(url: str, sha256: str, target: Path) -> Path:
     if not target.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".part")
+        # LunarG answers 403 to the name Python gives itself.
+        request = urllib.request.Request(url, headers={"User-Agent": "tools-build"})
         for wait in (5, 20, None):
             try:
-                with urllib.request.urlopen(url, timeout=120) as reply, part.open("wb") as out:
+                with urllib.request.urlopen(request, timeout=120) as reply, part.open("wb") as out:
                     shutil.copyfileobj(reply, out)
                 break
             except OSError as error:
