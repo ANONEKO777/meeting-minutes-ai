@@ -39,7 +39,12 @@ from build_tools import BuildError, checkout, load_pins
 ROOT = Path(__file__).resolve().parents[2]
 PINS = ROOT / "installer" / "source-pins.json"
 LAUNCHPAD = "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles"
-LIBRARY_FOLDERS = ("/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/lib")
+LIBRARY_FOLDERS = (
+    "/usr/lib/x86_64-linux-gnu",
+    "/lib/x86_64-linux-gnu",
+    "/usr/lib/x86_64-linux-gnu/pulseaudio",
+    "/usr/lib",
+)
 _GCC_RUNTIME = re.compile(r"(libgfortran|libquadmath)\b.*\.so")
 _PERMISSIVE = re.compile(r"libscipy_openblas.*|libgsttauriasset\.so")
 """Libraries that are in no Ubuntu package and ask for no source: OpenBLAS (BSD) from NumPy, and the
@@ -200,6 +205,8 @@ def collect_ubuntu(packages: Iterable[tuple[str, str]], out: Path) -> None:
 def collect_linux(pins: Mapping[str, Any], appdir: Path, out: Path) -> dict[str, list[str]]:
     """Every library in the AppImage by the source it needs. The .deb carries a part of these."""
     [backend] = appdir.glob("usr/lib/*/backend")
+    # linuxdeploy puts a second copy of the libraries whisper.cpp needs beside the system's.
+    whisper = {path.name for path in libraries_in(backend.parent / "runtimes")}
     owners: dict[tuple[str, str], list[str]] = {}
     gcc_runtime: list[Path] = []
     unknown: list[str] = []
@@ -208,7 +215,7 @@ def collect_linux(pins: Mapping[str, Any], appdir: Path, out: Path) -> dict[str,
         ours = library.is_relative_to(backend.parent)
         if _GCC_RUNTIME.match(library.name):
             gcc_runtime.append(library)
-        elif ours and library.parent != backend / "_internal":
+        elif library.name in whisper or (ours and library.parent != backend / "_internal"):
             continue  # Built from installer/tools.json, or a part of a Python package.
         elif package := package_of(
             library.name if ours else shown.removeprefix("usr/").removeprefix("lib/")
