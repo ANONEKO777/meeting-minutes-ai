@@ -18,6 +18,7 @@ from backend.core.process_guard import RememberedChildren, make_guard
 from backend.engines.paths import launch, work_base, work_folder
 from backend.main import default_user_data
 
+ROOT = Path(__file__).parents[2]
 SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
 
 
@@ -138,3 +139,56 @@ def test_one_service_for_one_data_folder(tmp_path: Path) -> None:
     assert refused.value.code == "data_folder_in_use"
     held.release()
     DataFolderLock.acquire(tmp_path / "資料", wait_s=0).release()
+
+
+HOLD = """
+import sys, time
+from pathlib import Path
+from backend.core.data_lock import DataFolderLock
+held = DataFolderLock.acquire(Path(sys.argv[1]))
+print("held", flush=True)
+time.sleep(60)
+"""
+ADOPT = """
+import subprocess, sys, time
+from backend.core import process_guard
+process_guard.stop_children_on_signals()
+engine = subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2]], stdout=subprocess.PIPE)
+process_guard.adopt(engine)
+print(engine.stdout.readline().decode().strip(), flush=True)
+time.sleep(60)
+"""
+SHELL = """
+import os, subprocess, sys
+env = {**os.environ, "MMA_PARENT_PID": str(os.getpid())}
+command = [sys.executable, "-m", "backend.main", "--user-data", sys.argv[1]]
+backend = subprocess.Popen(command, env=env, stdout=subprocess.PIPE)
+print(backend.stdout.readline().decode().split()[0], flush=True)
+os.kill(os.getpid(), 9)
+"""
+
+
+def start(code: str, *args: str) -> subprocess.Popen[str]:
+    command = [sys.executable, "-c", code, *args]
+    return subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+
+
+def test_an_engine_ends_with_the_backend(tmp_path: Path) -> None:
+    """A hard kill on Windows, SIGTERM elsewhere. The engine holds a lock while it lives."""
+    backend = start(ADOPT, HOLD, str(tmp_path))
+    assert backend.stdout is not None
+    assert backend.stdout.readline() == "held\n"
+    with pytest.raises(AppError):
+        DataFolderLock.acquire(tmp_path, wait_s=0)
+    backend.terminate()
+    backend.communicate(timeout=10)
+    DataFolderLock.acquire(tmp_path, wait_s=10).release()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the shell's job object does this on Windows")
+def test_the_backend_ends_after_its_shell_was_killed(tmp_path: Path) -> None:
+    shell = start(SHELL, str(tmp_path))
+    assert shell.stdout is not None
+    assert shell.stdout.readline() == "READY\n"
+    shell.wait(timeout=10)
+    DataFolderLock.acquire(tmp_path, wait_s=20).release()
