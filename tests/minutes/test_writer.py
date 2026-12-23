@@ -115,16 +115,17 @@ def test_only_accepted_tasks_are_kept(status: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("stage", "questions"),
-    [("只是提議", ["有人提議：伺服器用新竹那台"]), ("平常的做法", []), ("在發問", [])],
+    ("stage", "proposals"),
+    [("只是提議", ["伺服器用新竹那台"]), ("平常的做法", []), ("在發問", [])],
 )
-def test_a_decision_nobody_made_is_no_decision(stage: str, questions: list[str]) -> None:
+def test_a_decision_nobody_made_is_no_decision(stage: str, proposals: list[str]) -> None:
     settled = matters([decision("決定伺服器用新竹那台", 3)])
     minutes = write(PLAN, FakeModel([settled], stage=lambda item: (stage, "")))
-    assert minutes.decisions == ()
-    assert [(each.text, each.evidence) for each in minutes.open_questions] == [
-        (text, ("u3",)) for text in questions
+    assert minutes.decisions == minutes.open_questions == ()
+    assert [(each.text, each.evidence, each.origin) for each in minutes.proposals] == [
+        (text, ("u3",), Origin.MODEL) for text in proposals
     ]
+    assert "新竹" not in minutes.summary
 
 
 @pytest.mark.parametrize(
@@ -139,11 +140,9 @@ def test_what_looked_like_a_suggestion_stays_when_the_talk_has_words_that_settle
     assert [each.text for each in minutes.action_items] == (["寫 API 文件"] if shown else [])
 
 
-@pytest.mark.parametrize(
-    ("relation", "questions"), [("都算數", ["有人提議：伺服器放新竹"]), ("重複", [])]
-)
-def test_a_proposal_is_an_open_question_unless_the_meeting_settled_it_elsewhere(
-    relation: str, questions: list[str]
+@pytest.mark.parametrize(("relation", "proposals"), [("都算數", ["伺服器放新竹"]), ("重複", [])])
+def test_a_proposal_is_listed_unless_the_meeting_settled_it_elsewhere(
+    relation: str, proposals: list[str]
 ) -> None:
     transcript = meeting(("s2", "建議伺服器放新竹。"), ("s1", "好，伺服器就用新竹那台。"))
     listed = matters(
@@ -151,7 +150,8 @@ def test_a_proposal_is_an_open_question_unless_the_meeting_settled_it_elsewhere(
     )
     minutes = write(transcript, FakeModel([listed], relation=lambda earlier, later: relation))
     assert [each.text for each in minutes.decisions] == ["伺服器用新竹那台"]
-    assert [each.text for each in minutes.open_questions] == questions
+    assert [each.text for each in minutes.proposals] == proposals
+    assert minutes.open_questions == ()
 
 
 def test_a_task_listed_among_the_decisions_is_only_a_task() -> None:
@@ -574,12 +574,12 @@ def test_a_deleted_item_does_not_return_as_a_proposal(deleted_from: str) -> None
         [matters([decision("伺服器放到新竹", 3, status="還沒決定")])],
         relation=lambda earlier, later: "重複",
     )
-    assert write(PLAN, model, None).open_questions
-    assert write(PLAN, model, kept(removed=gone)).open_questions == ()
+    assert write(PLAN, model, None).proposals
+    assert write(PLAN, model, kept(removed=gone)).proposals == ()
 
 
 def test_a_deleted_proposal_does_not_return_as_a_decision_or_a_task() -> None:
-    gone = Removed(open_questions=(note("有人提議：把伺服器放到新竹", "u3"),))
+    gone = Removed(proposals=(note("把伺服器放到新竹", "u3"),))
     only_decision = matters([decision("伺服器放到新竹", 3)])
     only_task = matters(tasks=[task("伺服器放到新竹", 3)])
     for listed in (only_decision, only_task):
@@ -597,7 +597,53 @@ def test_what_the_person_wrote_down_as_settled_is_no_proposal() -> None:
     )
     minutes = write(PLAN, model, kept(decisions=(mine,)))
     assert [each.text for each in minutes.decisions] == [mine.text]
-    assert minutes.open_questions == ()
+    assert minutes.proposals == ()
+
+
+NEW_SERVER = "伺服器放到新竹"
+RUNS = {
+    "decision": matters([decision(NEW_SERVER, 3)]),
+    "task": matters(tasks=[task(NEW_SERVER, 3, owner="志豪", due="下週三")]),
+    "proposal": matters([decision(NEW_SERVER, 3, status="還沒決定")]),
+}
+"""One matter, as the model may list it in one run or another."""
+
+
+@pytest.mark.parametrize("run", list(RUNS))
+@pytest.mark.parametrize("turned_into", ["decisions", "action_items"])
+def test_what_the_person_turned_into_a_decision_or_a_task_is_there_once(
+    turned_into: str, run: str
+) -> None:
+    mine: Note | ActionItem = replace(note(NEW_SERVER, "u3"), origin=Origin.USER)
+    if turned_into == "action_items":
+        lines = (UtteranceId("u3"),)
+        mine = replace(BY_HAND, text="志豪把伺服器放到新竹", due="週五", evidence=lines)
+    model = FakeModel([RUNS[run]], relation=lambda earlier, later: "重複")
+    before = write(PLAN, model)
+    assert len([*before.decisions, *before.action_items, *before.proposals]) == 1
+    now = write(PLAN, model, kept(**{turned_into: (mine,)}))
+    assert [*now.decisions, *now.action_items, *now.proposals] == [mine]
+
+
+def test_a_decision_stays_beside_a_task_the_person_has_changed() -> None:
+    decided = note(NEW_SERVER, "u3")
+    mine = replace(BY_HAND, text="把伺服器放到新竹", evidence=(UtteranceId("u3"),))
+    model = FakeModel([RUNS["decision"]], relation=lambda earlier, later: "重複")
+    now = write(PLAN, model, kept(decisions=(decided,), action_items=(mine,)))
+    assert ([each.text for each in now.decisions], now.action_items) == ([NEW_SERVER], (mine,))
+
+
+def test_a_proposal_the_person_has_changed_stays_and_is_not_repeated() -> None:
+    mine = replace(note("伺服器放到新竹機房", "u3"), origin=Origin.USER)
+    model = FakeModel([RUNS["proposal"]], relation=lambda earlier, later: "重複")
+    assert write(PLAN, model, kept(proposals=(mine,))).proposals == (mine,)
+
+
+def test_a_deleted_proposal_stays_away() -> None:
+    model = FakeModel([RUNS["proposal"]], relation=ask_nobody)
+    first = write(PLAN, model)
+    again = write(PLAN, model, kept(removed=Removed(proposals=first.proposals)))
+    assert (len(first.proposals), again.proposals) == (1, ())
 
 
 def test_an_item_the_person_left_in_the_list_is_not_taken_for_a_deleted_one() -> None:

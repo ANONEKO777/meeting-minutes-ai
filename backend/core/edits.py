@@ -3,7 +3,7 @@ the new one."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import TypeVar
 
@@ -11,7 +11,6 @@ from backend.core.errors import AppError
 from backend.core.merge import joined
 from backend.core.model import (
     ActionItem,
-    ItemId,
     Minutes,
     Note,
     Origin,
@@ -232,11 +231,13 @@ def _with_evidence(
             cited(removed.decisions),
             cited(removed.action_items),
             cited(removed.open_questions),
+            cited(removed.proposals),
         ),
         chapters=tuple(replace(c, points=cited(c.points)) for c in minutes.chapters),
         decisions=cited(minutes.decisions),
         action_items=cited(minutes.action_items),
         open_questions=cited(minutes.open_questions),
+        proposals=cited(minutes.proposals),
     )
 
 
@@ -263,31 +264,33 @@ def cite_kept_line(minutes: Minutes, gone: str, kept: str) -> Minutes:
     return replace(moved, terms=tuple(replace(t, first=line(t.first)) for t in moved.terms))
 
 
-def _marked(new: tuple[Item, ...], old: Mapping[ItemId, Note | ActionItem]) -> tuple[Item, ...]:
+def _marked(new: tuple[Item, ...], old: Iterable[Item]) -> tuple[Item, ...]:
+    before = {item.id: item for item in old}
     return tuple(
-        item if old.get(item.id) == item else replace(item, origin=Origin.USER) for item in new
+        item if before.get(item.id) == item else replace(item, origin=Origin.USER) for item in new
     )
+
+
+_NOTHING = Minutes("", Origin.MODEL, (), (), (), (), ())
 
 
 def saved_by_person(new: Minutes, old: Minutes | None) -> Minutes:
     """`new` with everything that differs from `old` marked as the person's, whatever the client
-    said, because `origin` is what protects it from the next run. A deleted item that is put back
-    as it was is no change of the person."""
-    before: dict[ItemId, Note | ActionItem] = {}
-    if old is not None:
-        gone = old.removed
-        notes = [*old.decisions, *old.open_questions, *(p for c in old.chapters for p in c.points)]
-        notes += [*gone.decisions, *gone.open_questions, *gone.points]
-        items = (*notes, *old.action_items, *gone.action_items)
-        before = {item.id: item for item in items}
+    said, because `origin` is what protects it from the next run. Each list is compared with itself,
+    so an item moved to another list is the person's. A deleted item that is put back as it was is
+    no change of the person."""
     same_summary = old is not None and new.summary == old.summary
+    was = old or _NOTHING
+    gone = was.removed
+    points = [*(p for c in was.chapters for p in c.points), *gone.points]
     return replace(
         new,
         summary_origin=new.summary_origin if same_summary else Origin.USER,
-        chapters=tuple(replace(c, points=_marked(c.points, before)) for c in new.chapters),
-        decisions=_marked(new.decisions, before),
-        action_items=_marked(new.action_items, before),
-        open_questions=_marked(new.open_questions, before),
+        chapters=tuple(replace(c, points=_marked(c.points, points)) for c in new.chapters),
+        decisions=_marked(new.decisions, (*was.decisions, *gone.decisions)),
+        action_items=_marked(new.action_items, (*was.action_items, *gone.action_items)),
+        open_questions=_marked(new.open_questions, (*was.open_questions, *gone.open_questions)),
+        proposals=_marked(new.proposals, (*was.proposals, *gone.proposals)),
     )
 
 
@@ -313,5 +316,6 @@ def grounded(minutes: Minutes, transcript: Transcript) -> Minutes:
             for item in evidenced(minutes.action_items)
         ),
         open_questions=evidenced(minutes.open_questions),
+        proposals=evidenced(minutes.proposals),
         terms=tuple(filter(term, minutes.terms)),
     )

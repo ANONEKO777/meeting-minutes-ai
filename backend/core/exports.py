@@ -34,6 +34,7 @@ _DRAFT = (
     "由電腦上的模型根據逐字稿整理，可能有錯。"
     "重要的決議和待辦，請依後面方括號裡的時間，對照文末的逐字稿。"
 )
+_PROPOSED = "這些不是決議，也不是待辦。會議上有人提過，但模型沒有看到有人決定，請對照逐字稿。"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +129,10 @@ def _lines(content: Content) -> Iterator[_Line]:
             yield from (
                 _Line("item", content.cited(note.text, note)) for note in minutes.open_questions
             )
+        if minutes.proposals:
+            yield _Line("heading", "有人提議，沒看到決定")
+            yield _Line("text", _PROPOSED)
+            yield from (_Line("item", content.cited(note.text, note)) for note in minutes.proposals)
         if minutes.terms:
             yield _Line("heading", "名詞")
             yield _Line("text", "、".join(term.text for term in minutes.terms))

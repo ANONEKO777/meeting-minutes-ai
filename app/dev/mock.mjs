@@ -39,6 +39,8 @@ const KNOBS = {
   update: "available",
   /** What the model cannot read in the next minutes, as [start, end] in ms. */
   gaps: [],
+  /** How many proposals the model writes down in the next minutes. */
+  proposals: 3,
   /** Whether the speech model of this computer is told the names. */
   usesTerms: true,
 };
@@ -87,21 +89,38 @@ function wholeText(a, b) {
   return a.text.at(-1) <= "\x7f" && b.text[0] <= "\x7f" ? `${a.text} ${b.text}` : a.text + b.text;
 }
 const inOrder = (lines) => lines.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
-const notesOf = (minutes) => (minutes ? [...minutes.decisions, ...minutes.action_items, ...minutes.open_questions, ...minutes.chapters.flatMap((c) => c.points), ...Object.values(minutes.removed).flat()] : []);
+const notesOf = (minutes) => (minutes ? [...minutes.decisions, ...minutes.action_items, ...minutes.open_questions, ...minutes.proposals, ...minutes.chapters.flatMap((c) => c.points), ...Object.values(minutes.removed).flat()] : []);
+
+/** What differs from the same list before is the person's, whatever the page says, as in backend/core/edits.py. */
+function savedByPerson(now, old) {
+  const points = (m) => m.chapters.flatMap((c) => c.points);
+  const marked = (list, before) => {
+    const was = new Map(before.map((n) => [n.id, JSON.stringify(n)]));
+    return list.map((n) => (was.get(n.id) === JSON.stringify(n) ? n : { ...n, origin: "user" }));
+  };
+  const lists = ["decisions", "action_items", "open_questions", "proposals"];
+  return {
+    ...now,
+    ...Object.fromEntries(lists.map((name) => [name, marked(now[name], [...old[name], ...old.removed[name]])])),
+    chapters: now.chapters.map((c) => ({ ...c, points: marked(c.points, [...points(old), ...old.removed.points]) })),
+  };
+}
 
 /** A new run: the person's items stay and the deleted ones stay away. This model writes the same items every time, so the ids tell them apart. */
 function writtenAgain(fresh, old, gaps) {
+  const { removed } = old;
+  const turned = [...old.decisions, ...old.action_items, ...old.proposals].filter((n) => n.origin === "user");
   const merged = (list, was, removed) => {
     const mine = was.filter((n) => n.origin === "user");
-    return [...mine, ...list.filter((n) => ![...mine, ...removed].some((k) => k.id === n.id))];
+    return [...mine, ...list.filter((n) => ![...mine, ...turned, ...removed].some((k) => k.id === n.id))];
   };
-  const { removed } = old;
   return {
     ...fresh,
     ...(old.summary_origin === "user" ? { summary: old.summary, summary_origin: "user" } : {}),
     decisions: merged(fresh.decisions, old.decisions, removed.decisions),
     action_items: merged(fresh.action_items, old.action_items, removed.action_items),
     open_questions: merged(fresh.open_questions, old.open_questions, removed.open_questions),
+    proposals: merged(fresh.proposals, old.proposals, removed.proposals),
     chapters: fresh.chapters.map((c, i) => ({ ...c, points: merged(c.points, old.chapters[i]?.points ?? [], removed.points) })),
     removed,
     gaps: gaps.map(([start_ms, end_ms]) => ({ start_ms, end_ms })),
@@ -191,7 +210,7 @@ export function createMock() {
       onDone: () => {
         r.transcript ??= transcriptOf(r.meeting.duration_ms, Math.max(8, Math.round(r.meeting.duration_ms / 4400)), r.meeting.id.length);
         if (!knobs.skipped.includes("minutes")) {
-          const fresh = minutesOf(r.transcript, r.meeting.duration_ms, r.minutes?.chapters.length ?? 4);
+          const fresh = minutesOf(r.transcript, r.meeting.duration_ms, r.minutes?.chapters.length ?? 4, knobs.proposals);
           r.minutes = writtenAgain(fresh, r.minutes ?? fresh, knobs.gaps);
         }
         settle("done", { skipped: knobs.skipped, problem: null })();
@@ -396,7 +415,7 @@ export function createMock() {
         return transcript;
       },
     ],
-    ["PUT", "/api/meetings/:id/minutes", ({ id, body }) => (find(id).minutes = body)],
+    ["PUT", "/api/meetings/:id/minutes", ({ id, body }) => (find(id).minutes = savedByPerson(body, find(id).minutes))],
     [
       "PUT",
       "/api/meetings/:id/wording",

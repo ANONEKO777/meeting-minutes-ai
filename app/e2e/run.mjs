@@ -564,6 +564,90 @@ const LANES = {
     await runAgain(s, fromMenu(s));
     await s.id("item-d3").waitFor();
   },
+  "minutes: a proposal becomes a decision or a task, stays so after another run, and can be undone": async (s, mock) => {
+    await mock.control({ stepMs: 200 });
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    const saved = async () => (await mock.record("m-week")).minutes;
+    const before = await saved();
+    const turn = (id, name) => s.id(`item-${id}`).getByRole("button", { name: new RegExp(`^改成${name}：`) }).click();
+
+    await turn("r1", "決議");
+    await s.p.locator("#m-decisions").getByTestId("item-r1").waitFor();
+    await until("the backend has it, as the person's and with its source", async () => {
+      const { decisions, proposals } = await saved();
+      const [mine] = decisions.filter((d) => d.id === "r1");
+      return mine.origin === "user" && mine.evidence.join() === before.proposals[0].evidence.join() && proposals.length === 2;
+    });
+    await s.button("復原").click();
+    await until("all is as before, and the model's", async () => JSON.stringify(await saved()) === JSON.stringify(before));
+
+    await turn("r1", "決議");
+    await turn("r2", "待辦");
+    await s.p.locator("#m-actions").getByTestId("item-r2").getByLabel("負責人").selectOption({ label: "怡君" });
+    await until("the task has an owner", async () => (await saved()).action_items.find((x) => x.id === "r2")?.owner === "s3");
+    await runAgain(s, fromMenu(s));
+    await s.p.locator("#m-decisions").getByTestId("item-r1").waitFor();
+    await s.p.locator("#m-actions").getByTestId("item-r2").waitFor();
+    assert.deepEqual((await saved()).proposals.map((x) => x.id), ["r3"]);
+    assert.equal(await s.id("item-r1").count(), 1);
+    await tab(s, "心智圖");
+    await s.id("node-r1").waitFor();
+    assert.equal(await s.id("node-r3").count(), 0, "a proposal is not in the mind map");
+  },
+  "minutes: a long list of proposals stays short, and the keyboard goes through it": async (s, mock) => {
+    await mock.control({ stepMs: 200, proposals: 15 });
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    await runAgain(s, fromMenu(s));
+    const rows = s.p.locator("#m-proposals .item");
+    await until("only the first ones show", async () => (await rows.count()) === 4);
+    await s.button("看 15 項沒看到決定的提議").click();
+    await until("the list is in view", () => s.p.locator("#m-proposals").evaluate((el) => el.getBoundingClientRect().top < innerHeight / 2));
+    await s.id("item-r1").getByRole("button", { name: /^改成決議/ }).focus();
+    for (const id of ["r2", "r3"]) {
+      await s.p.keyboard.press("Enter");
+      await until(`${id} has the focus`, () => s.p.evaluate((id) => document.activeElement?.closest("li")?.dataset.testid === `item-${id}` && document.activeElement.dataset.turn === "decisions", id));
+    }
+    await until("both are decisions", async () => (await mock.record("m-week")).minutes.decisions.length === 5);
+    assert.equal(await rows.count(), 4, "the next ones move up");
+    await s.button("看其他 9 項").click();
+    assert.equal(await rows.count(), 13);
+    await remove(s, "r15");
+    await runAgain(s, fromMenu(s));
+    await until("the deleted one stays away", async () => (await rows.count()) === 12);
+    await s.p.getByText("刪除過的 1 項").click();
+    await s.id("deleted-r15").getByRole("button", { name: /^放回/ }).click();
+    await until("it is a proposal again", async () => (await mock.record("m-week")).minutes.proposals.at(-1).id === "r15");
+    await mock.control({ proposals: 0 });
+    await s.id("item-r15").getByRole("button", { name: /^內容/ }).click();
+    await s.p.getByRole("textbox", { name: "內容" }).fill("週報改成三行");
+    await s.p.keyboard.press("Enter");
+    await runAgain(s, fromMenu(s));
+    await until("only the one the person has changed is left", async () => (await rows.count()) === 1 && (await rows.textContent()).includes("週報改成三行"));
+    await remove(s, "r15");
+    await s.p.locator("#m-proposals").waitFor({ state: "detached" });
+  },
+  "minutes: a decision becomes a task and back": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await tab(s, "會議紀錄");
+    const saved = async () => (await mock.record("m-week")).minutes;
+    const before = await saved();
+    await s.id("item-d3").hover();
+    await s.id("item-d3").getByRole("button", { name: "改成待辦" }).click();
+    await s.p.locator("#m-actions").getByTestId("item-d3").waitFor();
+    await s.id("item-a1").hover();
+    await s.id("item-a1").getByRole("button", { name: "改成決議" }).click();
+    await s.p.getByText("負責人和期限不會保留").waitFor();
+    await until("each is in the other list", async () => {
+      const { decisions, action_items } = await saved();
+      return decisions.map((x) => x.id).join() === "a1,d1,d2" && action_items.some((x) => x.id === "d3" && x.origin === "user");
+    });
+    await s.id("item-d1").hover();
+    await s.button("復原").click();
+    await until("the task has its owner and date again", async () => JSON.stringify((await saved()).action_items.find((x) => x.id === "a1")) === JSON.stringify(before.action_items[0]));
+    assert.ok((await saved()).action_items.some((x) => x.id === "d3"), "the change before that stays");
+  },
   "minutes: a part that failed leads to the transcript and to another run": async (s, mock) => {
     await mock.control({ stepMs: 300, gaps: [[0, 90_000], [600_000, 900_000]] });
     await s.open("meeting/m-week");

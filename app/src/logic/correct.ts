@@ -70,8 +70,9 @@ function mapTexts(m: Minutes, edit: (text: string) => string): Minutes {
     decisions: notes(m.decisions),
     action_items: actions(m.action_items),
     open_questions: notes(m.open_questions),
+    proposals: notes(m.proposals),
     // The next run compares what it finds with these.
-    removed: { points: notes(m.removed.points), decisions: notes(m.removed.decisions), action_items: actions(m.removed.action_items), open_questions: notes(m.removed.open_questions) },
+    removed: { points: notes(m.removed.points), decisions: notes(m.removed.decisions), action_items: actions(m.removed.action_items), open_questions: notes(m.removed.open_questions), proposals: notes(m.removed.proposals) },
   };
 }
 

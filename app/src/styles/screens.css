@@ -710,14 +710,33 @@ mark {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.item-delete {
+.item-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.item-tool {
   height: 28px;
   opacity: 0;
 }
-.item:hover .item-delete,
-.item-delete:focus-visible,
-.item:focus-within .item-delete {
+.item:hover .item-tool,
+.item-tool:focus-visible,
+.item:focus-within .item-tool {
   opacity: 1;
+}
+.turn {
+  min-height: 26px;
+  margin-right: 4px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 13px;
+}
+#m-decisions .link {
+  margin-left: 0;
+}
+#m-proposals h2 .quiet {
+  font-size: 13px;
+  font-weight: 400;
 }
 .action-fields {
   display: flex;

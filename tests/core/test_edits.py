@@ -148,6 +148,25 @@ def test_an_item_put_back_as_it_was_is_still_the_models(tmp_path: Path) -> None:
         assert api.call("PUT", at, before) == before | {"summary_origin": "model"}
 
 
+def test_a_proposal_turned_into_a_decision_is_the_persons_until_it_is_undone(
+    tmp_path: Path,
+) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = api.imported(tmp_path)
+        api.process(meeting)
+        at = f"/meetings/{meeting}"
+        minutes = api.detail(meeting)["minutes"]
+        (item,) = minutes["decisions"]
+        proposed = minutes | {"decisions": [], "proposals": [item]}
+        api.call("PUT", f"{at}/wording", {"lines": [], "minutes": proposed})
+        assert api.detail(meeting)["minutes"] == proposed
+
+        turned = api.call("PUT", f"{at}/minutes", proposed | {"decisions": [item], "proposals": []})
+        assert (turned["decisions"], turned["proposals"]) == ([{**item, "origin": "user"}], [])
+        api.call("PUT", f"{at}/wording", {"lines": [], "minutes": proposed})
+        assert api.detail(meeting)["minutes"] == proposed
+
+
 def test_changing_who_said_it(tmp_path: Path) -> None:
     with running(tmp_path / "data", FakeEngines()) as api:
         meeting = api.imported(tmp_path)
@@ -216,6 +235,8 @@ def test_what_pointed_at_a_cut_line_points_at_both_halves(tmp_path: Path) -> Non
         note = {"id": "n", "text": "文件", "evidence": [first, last], "origin": "user"}
         action = {"owner": None, "owner_text": None, "due": None, "status": "open"}
         minutes["open_questions"] = [note, {**note, "id": "q2", "evidence": [last]}]
+        minutes["proposals"] = [note]
+        minutes["removed"]["proposals"] = [{**note, "id": "gone"}]
         minutes["action_items"] = [{**note, **action}]
         chapter = {"id": "c", "title": "文件", "start_ms": 0, "end_ms": 4000}
         minutes["chapters"] = [{**chapter, "points": [note]}]
@@ -227,6 +248,8 @@ def test_what_pointed_at_a_cut_line_points_at_both_halves(tmp_path: Path) -> Non
         both = [first, "half", last]
         assert [q["evidence"] for q in now["open_questions"]] == [both, [last]]
         assert now["action_items"][0]["evidence"] == both
+        assert now["proposals"][0]["evidence"] == both
+        assert now["removed"]["proposals"][0]["evidence"] == both
         assert now["chapters"][0]["points"][0]["evidence"] == both
         assert now["decisions"][0]["evidence"] == [first, "half"]
         assert now["decisions"][0]["origin"] == "model"
@@ -434,6 +457,8 @@ def test_what_pointed_at_the_line_that_is_gone_points_at_the_kept_one(tmp_path: 
         note = {"id": "n", "text": "文件", "evidence": [first, last], "origin": "user"}
         action = {"owner": None, "owner_text": None, "due": None, "status": "open"}
         minutes["open_questions"] = [note, {**note, "id": "q2", "evidence": [last]}]
+        minutes["proposals"] = [note]
+        minutes["removed"]["proposals"] = [{**note, "id": "gone"}]
         minutes["action_items"] = [{**note, **action}]
         chapter = {"id": "c", "title": "文件", "start_ms": 0, "end_ms": 4000}
         minutes["chapters"] = [{**chapter, "points": [note]}]
@@ -444,6 +469,8 @@ def test_what_pointed_at_the_line_that_is_gone_points_at_the_kept_one(tmp_path: 
         now = api.detail(meeting)["minutes"]
         assert [q["evidence"] for q in now["open_questions"]] == [[first], [first]]
         assert now["action_items"][0]["evidence"] == [first]
+        assert now["proposals"][0]["evidence"] == [first]
+        assert now["removed"]["proposals"][0]["evidence"] == [first]
         assert now["chapters"][0]["points"][0]["evidence"] == [first]
         assert now["terms"][0]["first"] == first
         assert now["decisions"][0]["origin"] == "model"
