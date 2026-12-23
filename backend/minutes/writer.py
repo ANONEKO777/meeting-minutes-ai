@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -55,6 +56,8 @@ Item = TypeVar("Item", Note, ActionItem)
 
 _STEPS_AFTER_BLOCKS = 3
 _REPLACING = "（取代先前的「"
+_BEFORE = re.compile("(?:之前|以前|前)$")
+"""「下週五」 and 「下週五之前」 are one deadline."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,7 +434,9 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
 
 
 def _terms_of_task(item: Note | ActionItem) -> tuple[str | None, ...]:
-    return (item.owner, item.owner_text, item.due) if isinstance(item, ActionItem) else (None,) * 3
+    if not isinstance(item, ActionItem):
+        return (None, None, None)
+    return (item.owner, item.owner_text, item.due and _BEFORE.sub("", item.due))
 
 
 def _distinct(items: Sequence[Found]) -> list[Found]:

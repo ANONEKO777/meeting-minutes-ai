@@ -453,8 +453,13 @@ def test_only_the_same_matter_counts_as_deleted(deleted: Note, relation: str, sh
 
 @pytest.mark.parametrize(
     ("owner", "due", "shown"),
-    [("s2", "下週三", False), ("s1", "下週三", True), ("s2", "明天", True)],
-    ids=["the same", "another owner", "another date"],
+    [
+        ("s2", "下週三", False),
+        ("s2", "下週三之前", False),
+        ("s1", "下週三", True),
+        ("s2", "明天", True),
+    ],
+    ids=["the same", "the same date in other words", "another owner", "another date"],
 )
 def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
     owner: str, due: str, shown: bool
