@@ -689,6 +689,13 @@ def test_what_the_person_left_is_there_too_when_the_model_words_it_anew() -> Non
     assert [d.text for d in minutes.decisions] == [NEW_SERVER]
 
 
+def test_deleting_one_of_two_equal_items_keeps_the_other_when_the_lines_shift() -> None:
+    left, deleted = note(NEW_SERVER, "u4"), note(NEW_SERVER, "u3", item_id="i2")
+    keep = kept(decisions=(left,), removed=Removed(decisions=(deleted,)))
+    model = FakeModel([matters([decision(NEW_SERVER, 2, 3)])])
+    assert [d.text for d in write(PLAN, model, keep).decisions] == [NEW_SERVER]
+
+
 def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
     def model() -> FakeModel:
         return FakeModel(

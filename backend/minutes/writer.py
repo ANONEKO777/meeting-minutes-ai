@@ -344,17 +344,21 @@ class _Assembly:
     def _not_removed(
         self, items: Sequence[Item], removed: Sequence[Item], left: Sequence[Item]
     ) -> list[Item]:
-        """`items` without those the person deleted from this list before. What they `left` in the
-        list is only deleted when it has the very words of one that is."""
+        """`items` without those the person deleted from this list before. When the model had
+        listed a matter twice and they `left` one of the two, only the same lines tell which."""
+
+        def alike(item: Item, among: Sequence[Item]) -> list[Item]:
+            return [
+                e for e in among if likeness(item.text, e.text) == 1 and self._same_task(e, item)
+            ]
 
         def deleted(item: Item) -> bool:
-            for each in removed:
-                # An edit of the transcript may have taken all its lines away.
-                here = not each.evidence or set(item.evidence) & set(each.evidence)
-                if here and likeness(item.text, each.text) == 1 and self._same_task(each, item):
-                    return True
-            if any(likeness(item.text, each.text) == 1 for each in left):
-                return False
+            gone = alike(item, removed)
+            if alike(item, left):
+                return any(each.evidence == item.evidence for each in gone)
+            # An edit of the transcript may have taken all the lines of a deleted item away.
+            if any(not e.evidence or set(e.evidence) & set(item.evidence) for e in gone):
+                return True
             return self._written_again(item, removed, left)
 
         return [item for item in items if not deleted(item)]
