@@ -44,10 +44,7 @@ from backend.minutes.merge import (
     Judge,
     Relation,
     candidates,
-    settle_decisions,
-    settle_tasks,
-    sort_out,
-    still_standing,
+    settle,
 )
 from backend.minutes.timeline import Timeline
 from backend.minutes.wording import likeness
@@ -210,7 +207,7 @@ class _Assembly:
         self._judge = Judge(chat, self._timeline)
 
     def minutes(self, reading: _Reading) -> Minutes:
-        decided, tasks = self._settle(reading)
+        decided, tasks = settle(reading.decided, reading.tasks, self._judge, self._timeline)
         questions = _distinct([item for each in reading.notes for item in each.questions])
         self._step()
 
@@ -262,18 +259,6 @@ class _Assembly:
             gone,
             tuple(Span(block.start_ms, block.end_ms) for block in reading.failed),
         )
-
-    def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
-        timeline, judge = self._timeline, self._judge
-        withdrawn = [item for each in reading.decided for item in each.withdrawn]
-        listed = [item for each in reading.decided for item in each.decisions]
-        decisions, tasks = sort_out(listed, reading.tasks, judge)
-        decided = settle_decisions(decisions, judge, timeline)
-        standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
-        decided = [each for each in decided if each.found in standing]
-        settled = settle_tasks(tasks, judge, timeline)
-        takebacks = [*withdrawn, *(each.found for each in decided)]
-        return decided, still_standing(settled, takebacks, judge, timeline)
 
     def _place(self, item: Note | ActionItem) -> int:
         return self._timeline.first(item.evidence)

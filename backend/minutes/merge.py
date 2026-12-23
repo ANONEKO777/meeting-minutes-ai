@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import Any, TypeVar
 
 from backend.llm.client import Chat, Message, ReplyError, ask
-from backend.minutes.extract import Found, FoundTask
+from backend.minutes.extract import Decided, Found, FoundTask
 from backend.minutes.timeline import Timeline
 from backend.minutes.wording import likeness
 
@@ -128,6 +128,20 @@ class Decision:
 
     found: Found
     replaced: list[Found] = field(default_factory=list[Found])
+
+
+def settle(
+    decided: Sequence[Decided], tasks: Sequence[FoundTask], judge: Judge, timeline: Timeline
+) -> tuple[list[Decision], list[FoundTask]]:
+    """What holds at the end of the meeting, of what all blocks gave."""
+    withdrawn = [item for each in decided for item in each.withdrawn]
+    listed, tasks = sort_out([item for each in decided for item in each.decisions], tasks, judge)
+    decisions = settle_decisions(listed, judge, timeline)
+    standing = still_standing([each.found for each in decisions], withdrawn, judge, timeline)
+    decisions = [each for each in decisions if each.found in standing]
+    takebacks = [*withdrawn, *(each.found for each in decisions)]
+    settled = settle_tasks(tasks, judge, timeline)
+    return decisions, still_standing(settled, takebacks, judge, timeline)
 
 
 def settle_decisions(found: Sequence[Found], judge: Judge, timeline: Timeline) -> list[Decision]:
