@@ -270,7 +270,7 @@ class _Assembly:
         def same(each: Found) -> bool:
             if likeness(item.text, each.text) > 0.7:
                 return True
-            relation = self._judge.relation(each, item)
+            relation = self._judge.compared(each, item)
             shared = bool(set(each.evidence) & set(item.evidence))
             return relation is Relation.SAME or (shared and relation is not Relation.OTHER)
 
@@ -295,7 +295,7 @@ class _Assembly:
                 return True
             alike = [e for e in old if e.evidence and figures(e.text) == figures(new.text)]
             return any(
-                self._judge.relation(each, new) is Relation.SAME for each in candidates(new, alike)
+                self._judge.compared(each, new) is Relation.SAME for each in candidates(new, alike)
             )
 
         return [item for item in items if not deleted(item)]
