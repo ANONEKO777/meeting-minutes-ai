@@ -4,8 +4,8 @@
 
 `--slot model` (the default) is for anything that loads a model, `--slot build` for release builds.
 It waits until the slot is free and `--need-gb` of memory are left above the 8 GB that stay free,
-and stops the program when free memory has been under 8 GB for 10 seconds. Standard library only,
-Windows only.
+and stops the program when free memory has been under 8 GB for 10 seconds. Whatever the program
+started ends with it. Standard library only, Windows only.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 from typing import IO
 
@@ -39,6 +40,54 @@ def available_gb() -> float:
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(state)):
         raise ctypes.WinError()
     return state.available / 2**30
+
+
+class _JobLimits(ctypes.Structure):
+    _fields_ = [
+        ("process_time", ctypes.c_int64),
+        ("job_time", ctypes.c_int64),
+        ("flags", wintypes.DWORD),
+        ("least_working_set", ctypes.c_size_t),
+        ("most_working_set", ctypes.c_size_t),
+        ("processes", wintypes.DWORD),
+        ("affinity", ctypes.c_size_t),
+        ("priority", wintypes.DWORD),
+        ("scheduling", wintypes.DWORD),
+        ("io", ctypes.c_uint64 * 6),
+        ("process_memory", ctypes.c_size_t),
+        ("job_memory", ctypes.c_size_t),
+        ("peak_process_memory", ctypes.c_size_t),
+        ("peak_job_memory", ctypes.c_size_t),
+    ]
+
+
+_EXTENDED_LIMITS = 9
+_KILL_ON_CLOSE = 0x2000
+
+
+def _end_together() -> None:
+    """Put this process, and so all it starts, in a job that Windows ends when this process does.
+    `taskkill /T` misses what Git Bash started, because that has another parent."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    # Never closed: that is what ends the others.
+    job = kernel.CreateJobObjectW(None, None)
+    limits = _JobLimits(flags=_KILL_ON_CLOSE)
+    size = ctypes.sizeof(limits)
+    if not (
+        job
+        and kernel.SetInformationJobObject(job, _EXTENDED_LIMITS, ctypes.byref(limits), size)
+        and kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess())
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def _take(lock: IO[bytes]) -> bool:
@@ -81,6 +130,7 @@ def main() -> int:
                 print(f"model_slot: gave up, {why}", file=sys.stderr)
                 return 75
             time.sleep(1)
+        _end_together()
         child = subprocess.Popen(command)
         low_since: float | None = None
         lowest = available_gb()
