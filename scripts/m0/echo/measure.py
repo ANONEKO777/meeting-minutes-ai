@@ -1,9 +1,10 @@
-"""What each way of dealing with the loudspeaker leaves on the microphone track.
+"""What is left of the loudspeaker on the microphone track.
 
     model_slot.py --need-gb 1.5 -- python scripts/m0/echo/measure.py <silero_vad.onnx>
 
-The app's own voice detector reads the track after each way, because what it lets through is what
-gets recognised. Two numbers for each condition:
+The app's own voice detector reads the track, because what it lets through is what gets recognised.
+It reads it as it was recorded, after the filter alone, which is what the app did at first, and
+after what the app does now, for live captions and for the full run. Two numbers for each:
 
 - `left`: seconds taken for the user's speech, for every minute the others speak, while the user
   is silent. The first and last 0.3 s next to the user's speech do not count.
@@ -20,18 +21,20 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from unittest.mock import patch
 
 import numpy as np
-from cases import CONDITIONS, NAMES, RATE, TUNING, Audio, make
-from gate import audible
+from cases import CONDITIONS, COPIES, NAMES, QUIET, RATE, TUNING, Audio, make
 from numpy.typing import NDArray
 
+from backend.core import echo
+from backend.core.audio import without_echo
 from backend.core.echo import BLOCK, EchoRemover
 from backend.core.model import Span
 from backend.core.vad import SileroVad
 
 Pcm = NDArray[np.int16]
-WAYS = ("untouched", "envelope 0.7", "envelope 0.8", "drop", "subtract", "subtract, drop")
+WAYS = ("untouched", "filter", "live", "full")
 
 
 def pcm(sound: Audio) -> Pcm:
@@ -39,17 +42,28 @@ def pcm(sound: Audio) -> Pcm:
 
 
 def ways(mic: Pcm, system: Pcm) -> dict[str, Pcm]:
-    """The microphone track after each way that changes the sound."""
+    """The microphone track in each of `WAYS`."""
     whole = len(mic) // BLOCK * BLOCK
     mic, system = mic[:whole], system[:whole]
-    rest = EchoRemover().remove(mic, system)
-    keep = audible(mic, rest)
+    with patch.object(echo, "_FAR_BELOW", 0.0):
+        filtered = EchoRemover().remove(mic, system)
     return {
         "untouched": mic,
-        "drop": mic * keep,
-        "subtract": rest,
-        "subtract, drop": rest * keep,
+        "filter": filtered,
+        "live": EchoRemover().remove(mic, system),
+        "full": full(mic, system),
     }
+
+
+def full(mic: Pcm, system: Pcm) -> Pcm:
+    with TemporaryDirectory() as folder:
+        tracks = Path(folder) / "mic.pcm", Path(folder) / "system.pcm"
+        for path, sound in zip(tracks, (mic, system), strict=True):
+            path.write_bytes(sound.tobytes())
+        wav = Path(folder) / "mic.wav"
+        without_echo(*tracks, wav)
+        with wave.open(str(wav), "rb") as reader:
+            return np.frombuffer(reader.readframes(len(mic)), dtype="<i2").astype(np.int16)
 
 
 def write_wav(wav: Path, sounds: Iterable[Pcm]) -> None:
@@ -64,28 +78,6 @@ def speech(vad: SileroVad, sound: Pcm) -> list[Span]:
         wav = Path(folder) / "track.wav"
         write_wav(wav, [sound])
         return vad.speech(wav, progress=lambda _: None, cancel=Event())
-
-
-def unlike(mic: Pcm, system: Pcm, spans: list[Span], limit: float) -> list[Span]:
-    """The stretches whose loudness does not rise and fall with the computer's sound at any delay
-    up to 450 ms."""
-
-    def loudness(sound: Pcm) -> NDArray[np.float64]:
-        blocks = sound[: len(sound) // 160 * 160].reshape(-1, 160).astype(np.float64)
-        return np.log10(np.mean(blocks**2, axis=1) + 100)
-
-    mine, played = loudness(mic), loudness(system)
-
-    def likeness(span: Span) -> float:
-        first, last = span.start_ms // 10, min(span.end_ms // 10, len(mine))
-        return max(
-            float(np.corrcoef(mine[first:last], played[first - lag : last - lag])[0, 1])
-            if played[first - lag : last - lag].std() > 0
-            else 0.0
-            for lag in range(min(45, first + 1))
-        )
-
-    return [span for span in spans if likeness(span) < limit]
 
 
 def covered(spans: list[Span], length_ms: int, around_ms: int = 0) -> NDArray[np.bool_]:
@@ -103,8 +95,6 @@ def measure(job: tuple[Path, str, str]) -> dict[str, NDArray[np.int64]]:
     case = make(name, condition)
     mic, system = pcm(case.mic), pcm(case.system)
     found = {way: speech(vad, sound) for way, sound in ways(mic, system).items()}
-    for limit in (0.7, 0.8):
-        found[f"envelope {limit}"] = unlike(mic, system, found["untouched"], limit)
     length_ms = len(mic) * 1000 // RATE
     user, others = speech(vad, pcm(case.user)), speech(vad, system)
     mine, near_mine = covered(user, length_ms), covered(user, length_ms, 300)
@@ -128,20 +118,21 @@ def measure(job: tuple[Path, str, str]) -> dict[str, NDArray[np.int64]]:
 def main() -> None:
     model = Path(sys.argv[1])
     held_out = [name for name in NAMES if name not in TUNING]
-    jobs = [(model, name, condition) for condition in CONDITIONS for name in NAMES]
+    conditions = (*CONDITIONS, *COPIES, *QUIET)
+    jobs = [(model, name, condition) for condition in conditions for name in NAMES]
     with ProcessPoolExecutor(8) as pool:
         results = dict(zip([job[1:] for job in jobs], pool.map(measure, jobs), strict=True))
     for title, names in (("tuning", TUNING), ("held out", held_out)):
         print(f"\n{title}: left s/min | lost % while others speak, alone")
-        print(f"{'':18}", *(f"{way:>18}" for way in WAYS))
-        for condition in CONDITIONS:
+        print(f"{'':22}", *(f"{way:>18}" for way in WAYS))
+        for condition in conditions:
             cells: list[str] = []
             for way in WAYS:
                 n = np.sum([results[name, condition][way] for name in names], axis=0)
                 left = 60 * n[0] / max(n[1], 1)
                 lost, alone = 100 * n[2] / max(n[3], 1), 100 * n[4] / max(n[5], 1)
                 cells.append(f"{left:5.1f} |{lost:5.1f} {alone:4.1f}")
-            print(f"{condition:18}", *(f"{cell:>18}" for cell in cells))
+            print(f"{condition:22}", *(f"{cell:>18}" for cell in cells))
 
 
 if __name__ == "__main__":

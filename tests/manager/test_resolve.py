@@ -61,7 +61,7 @@ def test_the_program_and_the_model_of_a_job_are_named(tmp_path: Path) -> None:
     assert (final.engine, final.device) == ("crispasr", Device.CUDA)
     assert final.program == crispasr / "crispasr.exe"
     assert final.model == tmp_path / "models/qwen3-asr-1.7b-q8_0/qwen3-asr-1.7b-q8_0.gguf"
-    assert writer.context_tokens == 16_384
+    assert writer.context_tokens == 8_192
     assert (vad.engine, vad.program) == (None, None)
 
 
@@ -69,12 +69,12 @@ def test_what_is_missing_is_named(tmp_path: Path) -> None:
     folders = Folders(tmp_path)
     both = failure(Role.LANGUAGE_MODEL, folders)
     assert both.code == "engine_missing"
-    assert "Qwen3 8B" in both.message
+    assert "Qwen3.8 27B" in both.message
     assert "llama.cpp" in both.message
 
-    put(REGISTRY.model("qwen3-8b-q4_k_m"), tmp_path)
+    put(REGISTRY.model("qwen3.8-27b-ud-q4_k_s"), tmp_path)
     program_only = failure(Role.LANGUAGE_MODEL, folders)
-    assert "Qwen3 8B" not in program_only.message
+    assert "Qwen3.8 27B" not in program_only.message
 
 
 def test_a_program_without_one_of_its_libraries_is_not_installed(tmp_path: Path) -> None:

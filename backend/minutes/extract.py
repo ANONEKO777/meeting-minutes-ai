@@ -19,9 +19,9 @@ log = logging.getLogger(__name__)
 
 R = TypeVar("R")
 
-NOTES_TOKENS = 2600
-DECISIONS_TOKENS = 1800
-TASKS_TOKENS = 2200
+NOTES_TOKENS = 3600
+DECISIONS_TOKENS = 3600
+TASKS_TOKENS = 3600
 _AGREED = "拍板"
 _TAKEN = ("本人答應", "主持人指派")
 _TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
@@ -32,6 +32,7 @@ model corrects a misheard word as it copies."""
 _REACH = 5
 """How many lines from its quote an item may point at."""
 _SUBJECT_REACH = 10
+_ADDED_DAY = re.compile(r"[（(](?:週|星期|禮拜)([一二三四五六日天])[）)]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +85,14 @@ _NOTES_TASK = """任務：整理這一段談了什麼。
 
 topics：依時間順序列出主題，每個主題有 12 個字以內的標題，和 1 到 4 個重點。
 先在 quote 照抄最能說明這個重點的一句話，再寫 text。
-text 用原話的字詞縮短成一句，不要換句話說，數字照抄原話的寫法。
+text 把它寫成一句紀錄，讓沒參加的人看得懂。盡量用原話的字詞，數字照抄原話的寫法，
+說清楚講的是什麼東西，去掉「好」「那就」「我覺得」這類口語。不要寫成問句，也不要用「我」「你」「這個」。
 原話沒有說到的比較、原因、影響和結論都不能加。
 不要寫成「某某詢問」「某某表示」。寒暄和玩笑不要寫。
 
 open_questions：談到了，但到這一段結束都沒有答案的事，例如「再想想」「下次再談」「問過才決定」。
 quote 照抄說之後再決定的那一句話。
+text 用一個問句寫還沒決定的是什麼事，讓沒參加的人看得懂，例如「停車位怎麼分配？」。
 已經有結論的不要寫，已經有人回答的問題也不要寫。
 
 terms：專有名詞，例如人名、公司、產品、技術名詞，照抄逐字稿的寫法。一般的詞不要寫。"""
@@ -245,7 +248,12 @@ class _Reader:
         return tuple(dict.fromkeys(_parsed(reply, lambda doc: self._tasks(doc["action_items"]))))
 
     def _text(self, value: str) -> str:
-        return tidy(value, self._spoken)
+        """A model likes to work out the day of the week, and gets it wrong."""
+
+        def said(day: re.Match[str]) -> str:
+            return day[0] if re.search(f"(?:週|星期|禮拜){day[1]}", self._spoken) else ""
+
+        return _ADDED_DAY.sub(said, tidy(value, self._spoken))
 
     def _items(self, rows: Any, *, anaphora: bool = True) -> list[Found]:
         return [

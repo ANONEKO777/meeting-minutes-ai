@@ -46,6 +46,7 @@ from backend.minutes.merge import (
     candidates,
     settle_decisions,
     settle_tasks,
+    sort_out,
     still_standing,
 )
 from backend.minutes.timeline import Timeline
@@ -55,6 +56,7 @@ log = logging.getLogger(__name__)
 Item = TypeVar("Item", Note, ActionItem)
 
 _STEPS_AFTER_BLOCKS = 3
+_REPLACING = "（取代先前的「"
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,11 +266,9 @@ class _Assembly:
     def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
         timeline, judge = self._timeline, self._judge
         withdrawn = [item for each in reading.decided for item in each.withdrawn]
-        tasks = reading.tasks
-        decisions = [item for each in reading.decided for item in each.decisions]
-        decided = settle_decisions(
-            [item for item in decisions if not _is_a_task(item, tasks)], judge, timeline
-        )
+        listed = [item for each in reading.decided for item in each.decisions]
+        decisions, tasks = sort_out(listed, reading.tasks, judge)
+        decided = settle_decisions(decisions, judge, timeline)
         standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
         decided = [each for each in decided if each.found in standing]
         settled = settle_tasks(tasks, judge, timeline)
@@ -356,19 +356,13 @@ class _Assembly:
         decisions: Sequence[Note],
         open_questions: Sequence[Note],
     ) -> str:
-        titles = [chapter.title for chapter in chapters]
-        record = ["談到的主題：", *(f"- {title}" for title in titles)]
-        if not decisions:
-            # A point holds what was true at that moment, also when it was overturned later.
-            record += [f"- {point.text}" for chapter in chapters for point in chapter.points[:3]]
-        record += ["", "決議：", *(f"- {item.text}" for item in decisions)]
-        record += ["", "還沒有結論：", *(f"- {item.text}" for item in open_questions)]
-        text = summarize(self._chat, "\n".join(record))
-        if text is None:
-            text = f"這場會議談了{'、'.join(titles)}。"
-            if decisions:
-                text += f"決議：{'；'.join(item.text for item in decisions)}。"
-        return text
+        return summarize(
+            self._chat,
+            [chapter.title for chapter in chapters],
+            [item.text.partition(_REPLACING)[0] for item in decisions],
+            [item.text for item in open_questions],
+            [point.text for chapter in chapters for point in chapter.points[:3]],
+        )
 
     def _terms(self, found: Sequence[tuple[str, str]]) -> tuple[Term, ...]:
         """Counted here, because a model cannot count. A word nobody said is left out."""
@@ -393,7 +387,7 @@ def _decision_text(decision: Decision) -> str:
     if not texts:
         return decision.found.text
     old = "」、「".join(texts)
-    return f"{decision.found.text}（取代先前的「{old}」）"
+    return f"{decision.found.text}{_REPLACING}{old}」）"
 
 
 def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
@@ -411,14 +405,6 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
 
 def _terms_of_task(item: Note | ActionItem) -> tuple[str | None, ...]:
     return (item.owner, item.owner_text, item.due) if isinstance(item, ActionItem) else ()
-
-
-def _is_a_task(decision: Found, tasks: Sequence[FoundTask]) -> bool:
-    """The model sometimes lists who does what among the decisions as well."""
-    lines = set(decision.evidence)
-    return any(
-        lines & set(task.evidence) and likeness(decision.text, task.text) >= 0.5 for task in tasks
-    )
 
 
 def _distinct(items: Sequence[Found]) -> list[Found]:

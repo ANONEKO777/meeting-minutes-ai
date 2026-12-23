@@ -62,6 +62,8 @@ class LlamaClient:
     def __init__(self, host: str, port: int, api_key: str, cancel: threading.Event) -> None:
         self._host, self._port, self._api_key, self._cancel = host, port, api_key, cancel
         self.usage = Usage()
+        self.options: dict[str, Any] = {}
+        """Fields that replace those of every request."""
 
     def __call__(
         self,
@@ -78,6 +80,7 @@ class LlamaClient:
             "max_tokens": max_tokens,
             "response_format": {"type": "json_schema", "json_schema": {"schema": schema}},
             "chat_template_kwargs": {"enable_thinking": False},
+            **self.options,
         }
         status, raw = self._send(json.dumps(body, ensure_ascii=False).encode())
         if status != 200:

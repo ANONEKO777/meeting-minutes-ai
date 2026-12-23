@@ -143,9 +143,26 @@ def test_a_mac_whose_memory_cannot_be_read_uses_the_cpu() -> None:
 @pytest.mark.parametrize(
     ("platform", "sizes"),
     [
-        (Platform.WIN_X64, {24: "large", 12: "large", 10: "medium", 8: "medium", 6: "small"}),
-        (Platform.LINUX_X64, {16: "large", 11: "large", 8: "medium", 4: "small", 2: "cpu"}),
-        (Platform.MACOS_ARM64, {64: "large", 32: "large", 24: "medium", 16: "medium", 8: "small"}),
+        (
+            Platform.WIN_X64,
+            {
+                24: "largest",
+                20: "largest",
+                16: "large",
+                12: "large",
+                10: "medium",
+                8: "medium",
+                6: "small",
+            },
+        ),
+        (
+            Platform.LINUX_X64,
+            {24: "largest", 16: "large", 11: "large", 8: "medium", 4: "small", 2: "cpu"},
+        ),
+        (
+            Platform.MACOS_ARM64,
+            {128: "largest", 64: "large", 32: "large", 24: "medium", 16: "medium", 8: "small"},
+        ),
     ],
 )
 def test_memory_decides_the_profile(platform: Platform, sizes: dict[int, str]) -> None:
@@ -155,14 +172,14 @@ def test_memory_decides_the_profile(platform: Platform, sizes: dict[int, str]) -
 def test_a_large_windows_card_runs_everything_on_cuda() -> None:
     llama = "llama.cpp-b12068-win-cuda12.4"
     assert shape(choose(Platform.WIN_X64, 24, "596.36")) == (
-        "large",
+        "largest",
         {
             "recognizer": ("qwen3-asr-1.7b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "aligner": ("qwen3-forced-aligner-0.6b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "live": ("qwen3-asr-1.7b-q8_0", "crispasr-v0.8.49-win-cuda", "cuda"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
             "diarization": ("nemotron-3-diarization-int8", None, "cpu"),
-            "language_model": ("qwen3-8b-q4_k_m", llama, "cuda"),
+            "language_model": ("qwen3.8-27b-ud-q4_k_s", llama, "cuda"),
         },
     )
 
@@ -178,7 +195,7 @@ def test_a_small_mac_recognises_on_metal_and_writes_with_the_gpu_off() -> None:
             "live": ("whisper-large-v3-turbo", "crispasr-v0.8.49-macos-metal", "metal"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
             "diarization": ("nemotron-3-diarization-int8", None, "cpu"),
-            "language_model": ("qwen3-8b-q4_k_m", "llama.cpp-b12068-macos-metal", "cpu"),
+            "language_model": ("qwen3.5-9b-q4_k_m", "llama.cpp-b12068-macos-metal", "cpu"),
         },
     )
     assert any("記憶體少於" in warning for warning in selection.warnings)
@@ -198,7 +215,7 @@ def test_without_a_card_everything_runs_on_the_cpu_and_live_captions_are_said_to
             "recognizer": ("whisper-large-v3-turbo", f"whispercpp-b5454-{name}-cpu", "cpu"),
             "vad": ("silero-vad-onnx-v6.2.3", None, "cpu"),
             "diarization": ("nemotron-3-diarization-int8", None, "cpu"),
-            "language_model": ("qwen3-8b-q4_k_m", f"llama.cpp-b12068-{name}-cpu", "cpu"),
+            "language_model": ("qwen3.5-9b-q4_k_m", f"llama.cpp-b12068-{name}-cpu", "cpu"),
         },
     )
     assert any("即時字幕" in warning for warning in selection.warnings)
@@ -216,4 +233,4 @@ def test_an_old_nvidia_driver_gives_the_profile_it_can_run_and_says_what_to_upda
         (True, True),
     ]
     assert old.profile.id == "cpu"
-    assert choose(Platform.WIN_X64, 24, "570.65").profile.id == "large"
+    assert choose(Platform.WIN_X64, 24, "570.65").profile.id == "largest"

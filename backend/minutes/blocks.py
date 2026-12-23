@@ -69,7 +69,8 @@ def estimate_tokens(text: str) -> int:
 
 
 def cut(transcript: Transcript, block_tokens: int, overlap_tokens: int) -> list[Block]:
-    """Blocks of about the same size, none above `block_tokens` unless one utterance is."""
+    """Blocks of about the same size, none above `block_tokens` unless one utterance is. A rest
+    shorter than the overlap goes with the block before it, because goodbyes alone have no topic."""
     names = Names(transcript.speakers)
     lines = [line for line in transcript.utterances if line.text.strip()]
     if not lines:
@@ -86,6 +87,8 @@ def cut(transcript: Transcript, block_tokens: int, overlap_tokens: int) -> list[
         ):
             used += sizes[stop]
             stop += 1
+        if sum(sizes[stop:]) < overlap_tokens:
+            stop = len(lines)
         first, carried = start, 0
         while first > 0 and carried + sizes[first - 1] <= overlap_tokens:
             first -= 1
