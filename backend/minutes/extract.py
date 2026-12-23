@@ -32,6 +32,7 @@ model corrects a misheard word as it copies."""
 _REACH = 5
 """How many lines from its quote an item may point at."""
 _SUBJECT_REACH = 10
+_ADDED_DAY = re.compile(r"[（(](?:週|星期|禮拜)([一二三四五六日天])[）)]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,7 +248,12 @@ class _Reader:
         return tuple(dict.fromkeys(_parsed(reply, lambda doc: self._tasks(doc["action_items"]))))
 
     def _text(self, value: str) -> str:
-        return tidy(value, self._spoken)
+        """A model likes to work out the day of the week, and gets it wrong."""
+
+        def said(day: re.Match[str]) -> str:
+            return day[0] if re.search(f"(?:週|星期|禮拜){day[1]}", self._spoken) else ""
+
+        return _ADDED_DAY.sub(said, tidy(value, self._spoken))
 
     def _items(self, rows: Any, *, anaphora: bool = True) -> list[Found]:
         return [

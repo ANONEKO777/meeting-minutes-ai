@@ -472,6 +472,15 @@ def test_a_point_that_its_own_line_does_not_make_is_dropped() -> None:
     assert [point.text for point in chapter.points] == ["發布時間延一週"]
 
 
+def test_a_day_of_the_week_that_the_model_worked_out_is_left_out() -> None:
+    lines = meeting(("s1", "搬家就訂七月二十五號。"), ("s2", "好，禮拜二再討論細節。"))
+    found = decision("搬家日期是七月二十五號（週五），禮拜二（週二）討論細節", 1)
+    minutes = write(lines, FakeModel([matters([found])]))
+    assert [each.text for each in minutes.decisions] == [
+        "搬家日期是七月二十五號，禮拜二（週二）討論細節"
+    ]
+
+
 def test_an_item_also_points_at_the_line_that_says_its_number() -> None:
     transcript = meeting(
         ("s1", "預算我建議一百二十萬。"), ("s2", "同意。"), ("s1", "好，預算就照這個。")
