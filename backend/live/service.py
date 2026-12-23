@@ -33,7 +33,8 @@ def installed_ears(files: LiveFiles) -> Ears:
     command = crispasr_command(
         files.crispasr, files.asr_model, family=files.family, gpu=files.gpu, terms=files.terms
     )
-    return Ears(SpeechServer(command, files.asr_model), lambda: silero(network), files.names)
+    server = SpeechServer(command, files.asr_model)
+    return Ears(server, lambda: silero(network), files.names, files.terms)
 
 
 class LiveCaptions:

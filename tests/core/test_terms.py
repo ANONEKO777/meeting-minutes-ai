@@ -6,7 +6,7 @@ import pytest
 
 from backend.core.errors import AppError
 from backend.core.model import Step
-from backend.core.terms import LONGEST, MOST, for_recogniser, tidy
+from backend.core.terms import LONGEST, MOST, for_recogniser, recited, tidy
 from backend.core.zh_script import as_written, traditional
 from tests.core.support import Api, FakeEngines, running
 
@@ -78,6 +78,31 @@ def test_the_longer_of_two_names_wins_and_pieces_keep_their_place() -> None:
     assert as_written(["請林小", "升科技和小升說"], names) == ["請林小", "昇科技和小昇說"]
 
 
+TOLD = ("C++", "Grafana", "Kubernetes", "云杉模组", "台积电", "钟雅筑")
+
+
+@pytest.mark.parametrize(
+    ("heard", "kept"),
+    [
+        (["C++,Grafana,Kubernetes,云杉模组,台积电,钟雅筑。"], []),
+        (["Kubernetes，", "雲杉模組，", "台積電，", "鍾雅筑。"], []),
+        (["Grafana,Kubernetes,云杉模组,台积"], []),
+        (["好。", "Grafana,", "Kubernetes,", "雲杉模組。", "對。"], ["好。", "對。"]),
+        (["Grafana 和 Kubernetes 都好了。"], ["Grafana 和 Kubernetes 都好了。"]),
+        (["台積電，", "鍾雅筑。"], ["台積電，", "鍾雅筑。"]),
+        (["鍾雅筑，", "台積電，", "雲杉模組。"], ["鍾雅筑，", "台積電，", "雲杉模組。"]),
+        (["請看 Grafana、Kubernetes、雲杉模組。"], ["請看 Grafana、Kubernetes、雲杉模組。"]),
+    ],
+)
+def test_only_the_list_read_back_is_not_speech(heard: list[str], kept: list[str]) -> None:
+    assert [t for t, echo in zip(heard, recited(heard, TOLD), strict=True) if not echo] == kept
+
+
+def test_a_list_too_short_to_tell_is_taken_for_speech() -> None:
+    assert recited(["Grafana,台积电。"], ("Grafana", "台积电")) == [False]
+    assert recited(["好。"], ()) == [False]
+
+
 def test_the_list_is_kept_on_the_computer(tmp_path: Path) -> None:
     root = tmp_path / "data"
     with running(root, FakeEngines()) as api:
@@ -139,3 +164,17 @@ def test_a_new_spelling_shows_without_hearing_the_meeting_again(tmp_path: Path) 
         api.process(meeting)
         assert "asr mix" not in engines.ran
         assert [text for _, text in api.lines(meeting)] == ["請鍾小明來"]
+
+
+def test_the_list_read_back_is_not_in_the_transcript(tmp_path: Path) -> None:
+    engines = FakeEngines(names=("Grafana", "雲杉", "鍾小明"))
+    said = [
+        (0, 1000, "好。"),
+        (1000, 2000, "Grafana，"),
+        (2000, 3000, "雲杉，"),
+        (3000, 4000, "鍾小明。"),
+    ]
+    engines.said = {track: said for track in engines.said}
+    with running(tmp_path / "data", engines) as api:
+        meeting = processed(api, engines, tmp_path)
+        assert [text for _, text in api.lines(meeting)] == ["好。"]

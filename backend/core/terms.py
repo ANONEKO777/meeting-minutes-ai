@@ -9,8 +9,9 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import accumulate
 from pathlib import Path
 
 from backend.core import codec
@@ -72,6 +73,35 @@ def for_recogniser(names: Iterable[str]) -> tuple[str, ...]:
     """The names the way they help the recogniser most: in Simplified characters (`docs/m0/asr.md`
     section 7). In one fixed order, so that moving a name in the list repeats no recognition."""
     return tuple(sorted({simplified(name) for name in names}))
+
+
+RECITED = 3
+
+
+def recited(texts: Sequence[str], told: Sequence[str]) -> list[bool]:
+    """Which of `texts`, consecutive pieces of what was heard, are `told` read back. Given a sound
+    without speech, Qwen3-ASR answers with its list, from some name on and sometimes cut off.
+    `RECITED` names in exactly that order and nothing else are taken for that. Fewer may be a
+    person who calls somebody."""
+    names = [_bare(name) for name in told]
+    whole = "".join(names)
+    starts = list(accumulate(map(len, names), initial=0))
+    enough = {start: starts[i + RECITED] - start for i, start in enumerate(starts[:-RECITED])}
+    bare = [_bare(text) for text in texts]
+    out = [False] * len(texts)
+    for first in range(len(texts)):
+        for start, length in enough.items():
+            said, stop = "", first
+            while stop < len(bare) and whole.startswith(said + bare[stop], start):
+                said += bare[stop]
+                stop += 1
+            if len(said) >= length:
+                out[first:stop] = [True] * (stop - first)
+    return out
+
+
+def _bare(text: str) -> str:
+    return "".join(c for c in same_in_both_scripts(text).casefold() if c.isalnum())
 
 
 class TermStore:

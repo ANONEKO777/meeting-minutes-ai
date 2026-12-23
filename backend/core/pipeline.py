@@ -41,6 +41,7 @@ from backend.core.model import (
 )
 from backend.core.ports import Cancelled, Diarizer, MinutesWriter, Recognizer
 from backend.core.store import MeetingStore
+from backend.core.terms import recited
 from backend.core.zh_script import as_written
 
 log = logging.getLogger(__name__)
@@ -289,7 +290,9 @@ class _Run:
             lambda: self.recognize(sound, spans),
             terms=terms,
         )
-        # Outside the step, so that a new spelling needs no new recognition.
+        # Outside the step, so that a new spelling or rule needs no new recognition.
+        read_back = recited([segment.text for segment in heard], terms)
+        heard = [segment for segment, echo in zip(heard, read_back, strict=True) if not echo]
         spelled = as_written([segment.text for segment in heard], self.ports.names)
         return [replace(s, text=text) for s, text in zip(heard, spelled, strict=True)]
 
