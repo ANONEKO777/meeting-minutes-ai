@@ -145,6 +145,10 @@ class FakeModel:
         elif "stage" in parts:
             stage, quote = self._stage(re.findall(r"^這件事：(.*)$", asked, re.MULTILINE)[0])
             answer = {"quote": quote, "stage": stage}
+        elif "同一項" in parts.get("answer", {}).get("enum", ()):
+            deleted, new = re.findall(r"^(?:刪掉的|新的)：(.*)$", asked, re.MULTILINE)
+            again = self._relation(deleted, new) == "重複"
+            answer = {"why": "", "answer": "同一項" if again else "不同項"}
         elif "answer" in parts:
             answer = {"quote": "", "answer": "推翻" if self._taken_back else "沒有推翻"}
         elif "kind" in parts:

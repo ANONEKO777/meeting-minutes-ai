@@ -76,6 +76,23 @@ _OVERTURNED_SCHEMA: dict[str, Any] = {
 }
 _LATER_CHARS = 600
 
+_AGAIN = "同一項"
+_AGAIN_SYSTEM = f"""使用者刪掉了會議紀錄裡的一項。重新整理後又寫出一項，\
+判斷新的這一項是不是刪掉的那一項換個說法。
+
+- 「{_AGAIN}」：兩項講的是同一個決定、同一件工作或同一個問題。用字、語氣或詳細程度不同，都算同一項。
+- 「不同項」：新的一項是另一件事，或同一件事但結論不同，例如做變成不做，\
+或日期、人選、數量、選的東西換了。
+
+逐字稿的一段話常常講好幾件事，只比較兩項紀錄寫的事。
+先在 why 用一句話說明兩項各是什麼事，再選 answer。不確定就選「不同項」。"""
+_AGAIN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"why": _TEXT, "answer": {"enum": [_AGAIN, "不同項"]}},
+    "required": ["why", "answer"],
+    "additionalProperties": False,
+}
+
 _TASK = "待辦"
 _KIND_SYSTEM = f"""你會拿到會議裡的一件事和相關的逐字稿，判斷它在會議紀錄裡是哪一種：
 
@@ -106,13 +123,9 @@ class Judge:
 
     def compared(self, earlier: Found, later: Found) -> Relation:
         """How the two texts relate, whatever anybody meant to change."""
-        parts = [
-            f"{title}：{item.text}\n逐字稿：\n{self._timeline.quote(item.evidence)}"
-            for title, item in (("前者", earlier), ("後者", later))
-        ]
         messages = (
             Message(role="system", content=_SYSTEM),
-            Message(role="user", content="\n\n".join(parts)),
+            Message(role="user", content=self._both(前者=earlier, 後者=later)),
         )
 
         def parse(reply: str) -> Relation:
@@ -122,6 +135,32 @@ class Judge:
             return ask(self._chat, messages, parse, schema=_SCHEMA, max_tokens=250, attempts=2)
         except ReplyError:
             return Relation.OTHER
+
+    def written_again(self, deleted: Found, new: Found) -> bool:
+        """Whether `new` is what the person deleted, in other words. Not `compared`: that asks what
+        still holds, so it takes an item that says more for the same, and says nothing useful
+        about open questions."""
+        messages = (
+            Message(role="system", content=_AGAIN_SYSTEM),
+            Message(role="user", content=self._both(刪掉的=deleted, 新的=new)),
+        )
+        try:
+            return ask(
+                self._chat,
+                messages,
+                _is_again,
+                schema=_AGAIN_SCHEMA,
+                max_tokens=200,
+                attempts=2,
+            )
+        except ReplyError:
+            return False
+
+    def _both(self, **items: Found) -> str:
+        return "\n\n".join(
+            f"{title}：{item.text}\n逐字稿：\n{self._timeline.quote(item.evidence)}"
+            for title, item in items.items()
+        )
 
     def _overturned(self, earlier: Found, later: Found) -> bool:
         """The text of `later` is not shown: the model that wrote it may have put a contrast into
@@ -191,6 +230,13 @@ def _holds(text: str, words: set[str]) -> bool:
 def _is_overturned(reply: str) -> bool:
     try:
         return json.loads(reply)["answer"] == _OVERTURNED
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ReplyError(f"answer 不對（{exc!r}）") from exc
+
+
+def _is_again(reply: str) -> bool:
+    try:
+        return json.loads(reply)["answer"] == _AGAIN
     except (ValueError, KeyError, TypeError) as exc:
         raise ReplyError(f"answer 不對（{exc!r}）") from exc
 

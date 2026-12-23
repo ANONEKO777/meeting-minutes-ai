@@ -39,7 +39,7 @@ from backend.minutes.extract import (
     read_notes,
     read_tasks,
 )
-from backend.minutes.figures import figures
+from backend.minutes.figures import at_odds
 from backend.minutes.firm import SecondLook
 from backend.minutes.merge import (
     Decision,
@@ -344,28 +344,22 @@ class _Assembly:
     def _not_removed(
         self, items: Sequence[Item], removed: Sequence[Item], left: Sequence[Item]
     ) -> list[Item]:
-        """`items` without those the person deleted before. To lose a new item that is true is
-        worse than to show a deleted one again, so unlike `_already` this takes an item about the
-        same lines that says anything else, such as another date or owner, for a new one. What the
-        person `left` in the list is only deleted when it has the very words of one that is."""
+        """`items` without those the person deleted from this list before. When the model had
+        listed a matter twice and they `left` one of the two, only the same lines tell which."""
+
+        def alike(item: Item, among: Sequence[Item]) -> list[Item]:
+            return [
+                e for e in among if likeness(item.text, e.text) == 1 and self._same_task(e, item)
+            ]
 
         def deleted(item: Item) -> bool:
-            new, lines = Found(item.text, item.evidence), set(item.evidence)
-            old = [
-                Found(each.text, each.evidence)
-                for each in removed
-                if self._same_task(each, item)
-                # An edit of the transcript may have taken all its lines away.
-                and (not each.evidence or lines & set(each.evidence))
-            ]
-            if any(likeness(new.text, each.text) == 1 for each in old):
+            gone = alike(item, removed)
+            if alike(item, left):
+                return any(each.evidence == item.evidence for each in gone)
+            # An edit of the transcript may have taken all the lines of a deleted item away.
+            if any(not e.evidence or set(e.evidence) & set(item.evidence) for e in gone):
                 return True
-            if any(likeness(new.text, each.text) == 1 for each in left):
-                return False
-            alike = [e for e in old if e.evidence and figures(e.text) == figures(new.text)]
-            return any(
-                self._judge.compared(each, new) is Relation.SAME for each in candidates(new, alike)
-            )
+            return self._written_again(item, removed, left)
 
         return [item for item in items if not deleted(item)]
 
@@ -383,23 +377,39 @@ class _Assembly:
             new = Found(item.text, item.evidence)
             if any(are_twins(new, Found(each.text, each.evidence)) for each in left):
                 return False
-            old = [
-                Found(each.text, each.evidence)
-                for each in removed
-                if self._same_task(each, item) and figures(each.text) == figures(new.text)
-            ]
-            return any(
-                self._judge.compared(each, new) is Relation.SAME
-                for each in old
-                if are_twins(new, each)
-            )
+            return self._written_again(item, removed, left)
 
         return [item for item in items if not moved(item)]
 
+    def _written_again(
+        self, item: Item, removed: Sequence[Note | ActionItem], left: Sequence[Item]
+    ) -> bool:
+        """Whether `item` is one of `removed` in other words. To lose a new item that is true is
+        worse than to show a deleted one again. So unlike `_already` this takes one that says
+        another date, number or owner for a new one, and one that is no less like something the
+        person `left` for that."""
+        new, lines = Found(item.text, item.evidence), set(item.evidence)
+        old = [
+            Found(each.text, each.evidence)
+            for each in removed
+            if lines & set(each.evidence)
+            and self._same_task(each, item)
+            and not at_odds(each.text, item.text)
+        ]
+        kept = max(
+            (likeness(item.text, e.text) for e in left if lines & set(e.evidence)), default=0
+        )
+        return any(
+            self._judge.written_again(each, new)
+            for each in candidates(new, old)
+            if likeness(each.text, new.text) > kept
+        )
+
     def _same_task(self, one: Note | ActionItem, other: Note | ActionItem) -> bool:
-        """Whether nothing in who and when tells the two apart. The model may name the owner in one
-        run and leave it out in the next, or write a name for a speaker who has none."""
-        if _due(one) != _due(other):
+        """Whether nothing in who and when tells the two apart. The model may name the owner or the
+        date in one run and leave it out in the next, or write a name for a speaker who has none."""
+        first_due, second_due = _due(one), _due(other)
+        if first_due and second_due and first_due != second_due:
             return False
         if not (isinstance(one, ActionItem) and isinstance(other, ActionItem)):
             return True
