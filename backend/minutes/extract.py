@@ -19,9 +19,9 @@ log = logging.getLogger(__name__)
 
 R = TypeVar("R")
 
-NOTES_TOKENS = 2600
-DECISIONS_TOKENS = 1800
-TASKS_TOKENS = 2200
+NOTES_TOKENS = 3600
+DECISIONS_TOKENS = 3600
+TASKS_TOKENS = 3600
 _AGREED = "拍板"
 _TAKEN = ("本人答應", "主持人指派")
 _TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
