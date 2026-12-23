@@ -36,7 +36,7 @@ PLANNED = {
     "aishell4": ("whisper", "qwen", "tea"),
     "synthetic": ("whisper-served", "qwen", "tea"),
 }
-APP_RUNS = ("app-whisper", "app-q8", "app-q4i", "app-q8-raised")
+APP_RUNS = ("app-whisper", "app-q8", "app-q4i", "app-q8-raised", "app-q4i-raised")
 """What `app.py` ran, the first of which the others are compared to."""
 TERM_RUNS = ("+own", "+own-tw", "+other")
 
@@ -296,7 +296,6 @@ def app_runs(runs: Runs) -> Table:
         "標錯說話者的字",
         "GPU 尖峰增加 MiB",
         "十分鐘的錄音要幾秒",
-        "失控的段",
     )
     for corpus in ("alimeeting", "aishell4"):
         base = runs.get(f"{corpus}-{APP_RUNS[0]}", {})
@@ -331,7 +330,6 @@ def app_runs(runs: Runs) -> Table:
                         f"{tally.wrong_by_segment / tally.chars:.1%}",
                         max(c["gpu_mib"] for c in own),
                         round(statistics.median(c["wall_s"] for c in own)),
-                        runaway([h for k in heard if k.endswith(kind) for h in heard[k]]),
                     )
                 )
     return table
