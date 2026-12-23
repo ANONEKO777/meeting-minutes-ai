@@ -4,10 +4,10 @@
         ask <9b|27b> <folder> <meeting>...
     python -m scripts.m0.minutes.rerun show <9b|27b> <folder> <meeting>...
 
-Every second decision, task and question is deleted as the page does it, and the minutes are
-written again: from the same transcript, with another seed, and, for `<id>@qwen`, from what
-Whisper heard in the same audio. `show` prints what may be a deleted item that came back, and what
-was held back, for a person to judge.
+Every second decision, task, question and proposal is deleted as the page does it, and the
+minutes are written again: from the same transcript, with another seed, and, for `<id>@qwen`,
+from what Whisper heard in the same audio. `show` prints what may be a deleted item that came
+back, and what was held back, for a person to judge.
 """
 
 from __future__ import annotations
@@ -47,10 +47,12 @@ def with_deleted(minutes: Minutes) -> Minutes:
         decisions=minutes.decisions[1::2],
         action_items=minutes.action_items[1::2],
         open_questions=minutes.open_questions[1::2],
+        proposals=minutes.proposals[1::2],
         removed=Removed(
             decisions=minutes.decisions[::2],
             action_items=minutes.action_items[::2],
             open_questions=minutes.open_questions[::2],
+            proposals=minutes.proposals[::2],
         ),
     )
 
@@ -60,6 +62,7 @@ def lists(minutes: Minutes | Removed) -> dict[str, Items]:
         "決議": minutes.decisions,
         "待辦": minutes.action_items,
         "未決": minutes.open_questions,
+        "提議": minutes.proposals,
     }
 
 

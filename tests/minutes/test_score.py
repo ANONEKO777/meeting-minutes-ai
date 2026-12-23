@@ -57,7 +57,7 @@ def test_the_right_words_at_the_wrong_place_are_not_found() -> None:
 
 def test_every_meeting_loads_and_noise_only_changes_words_and_speakers() -> None:
     names = [path.name.split(".")[0] for path in FOLDER.glob("*.key.json")]
-    assert len(names) == 5
+    assert len(names) == 6
     for meeting in map(load, names):
         noisy = with_noise(meeting)
         assert [u.id for u in noisy.transcript.utterances] == [

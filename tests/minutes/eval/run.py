@@ -112,6 +112,7 @@ def show(minutes: Minutes) -> None:
         print(f"  ◆ {chapter.title}")
         for point in chapter.points:
             print(f"     - {point.text}")
+    print("提議：", "、".join(proposal.text for proposal in minutes.proposals))
     print("詞：", "、".join(f"{term.text}×{term.count}" for term in minutes.terms))
 
 

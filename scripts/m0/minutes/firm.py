@@ -11,7 +11,8 @@ model that have no label yet, mixed and without saying who wrote them. A label i
 `<id> <F|S|G|W> [<truth id>,...]`: decided or taken on, only suggested, general talk or a question,
 and wrong. `truth` lists what a meeting did settle, made from the transcript before any item was
 seen, as lines of `<meeting> <truth id> must <lines> <text>`. `table` counts the items of each
-label and the matters of `truth` that no item covers. A synthetic meeting is scored by its key.
+label, the matters of `truth` that no decision or task covers, and the open questions
+and proposals. A synthetic meeting is scored by its key.
 
 A run stops after 13 minutes with code 3, and goes on where it stopped when it is started again.
 """
@@ -68,6 +69,7 @@ def _items(minutes: Minutes, said: Transcript) -> list[Item]:
         *(item("決議", each) for each in minutes.decisions),
         *(item("待辦", each) for each in minutes.action_items),
         *(item("未決", each) for each in minutes.open_questions),
+        *(item("提議", each) for each in minutes.proposals),
     ]
 
 
@@ -120,7 +122,7 @@ def _runs(folder: Path, meeting: str) -> Iterator[tuple[str, str, Written]]:
 
 
 def _listed(written: Written) -> list[Item]:
-    return [item for item in written["items"] if item["kind"] != "未決"]
+    return [item for item in written["items"] if item["kind"] in ("決議", "待辦")]
 
 
 def _labels(file: Path) -> dict[str, tuple[str, list[str]]]:
@@ -169,7 +171,8 @@ def table(folder: Path, labels: Path, truth: Path, meetings: Sequence[str]) -> N
                     count[f"{part} found"], count[f"{part} extra"] = found, extra
                     count[f"{part} of"] = expected
                 missed = ""
-            count["open"] = len(written["items"]) - len(_listed(written))
+            kinds = Counter(item["kind"] for item in written["items"])
+            count["open"], count["proposed"] = kinds["未決"], kinds["提議"]
             group = "synthetic" if written["key"] else "real"
             sums.setdefault((f"{name} {tag}", group), Counter()).update(count)
             print(f"{Path(meeting).name:24} {name:3} {tag:10} {_shown(count)} {missed}")
@@ -182,7 +185,8 @@ def _shown(count: Counter[str]) -> str:
     if "must" not in count:
         return ", ".join(f"{key} {value}" for key, value in count.items())
     labels = [f"{key} {count[key]:>3}" for key in (*_LABELS, "unlabelled") if key in count]
-    return f"{', '.join(labels)}; missed {count['missed']}/{count['must']}, open {count['open']}"
+    missed = f"missed {count['missed']}/{count['must']}"
+    return f"{', '.join(labels)}; {missed}, open {count['open']}, proposed {count['proposed']}"
 
 
 def main() -> int:
