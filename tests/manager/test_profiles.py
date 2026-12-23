@@ -167,6 +167,25 @@ def test_a_large_windows_card_runs_everything_on_cuda() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("platform", "memory_gb", "device"),
+    [
+        (Platform.WIN_X64, 8, "cuda"),
+        (Platform.LINUX_X64, 8, "vulkan"),
+        (Platform.MACOS_ARM64, 16, "metal"),
+    ],
+)
+def test_an_ordinary_computer_recognises_with_the_small_qwen(
+    platform: Platform, memory_gb: int, device: str
+) -> None:
+    models = {
+        role: (model, on) for role, (model, _, on) in shape(choose(platform, memory_gb))[1].items()
+    }
+
+    assert models["recognizer"] == models["live"] == ("qwen3-asr-1.7b-q4_k-imatrix", device)
+    assert models["aligner"] == ("qwen3-forced-aligner-0.6b-q8_0", device)
+
+
 def test_a_small_mac_recognises_on_metal_and_writes_with_the_gpu_off() -> None:
     whisper = ("whisper-large-v3-turbo", "whispercpp-b5454-macos-metal", "metal")
     selection = choose(Platform.MACOS_ARM64, 8)
@@ -208,7 +227,7 @@ def test_an_old_nvidia_driver_gives_the_profile_it_can_run_and_says_what_to_upda
     between = choose(Platform.WIN_X64, 24, "560.94")
     old = choose(Platform.WIN_X64, 24, "551.9")
 
-    assert between.profile.id == "medium"
+    assert between.profile.id == "medium-whisper"
     assert between.stages[Role.RECOGNIZER].device is Device.CUDA
     assert Role.LIVE not in between.stages
     assert [("570.65" in w, "即時字幕" in w) for w in between.warnings] == [

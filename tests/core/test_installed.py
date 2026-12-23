@@ -16,7 +16,7 @@ from backend.manager.hardware import Hardware
 from backend.manager.profiles import Role, select
 from backend.manager.resolve import Engine, resolve
 from backend.minutes.writer import LlamaMinutesWriter
-from tests.manager.test_resolve import MAC, NO_CARD, PC, REGISTRY, put
+from tests.manager.test_resolve import MAC, NO_CARD, PC, REGISTRY, SMALL_MAC, put
 
 
 def finder(root: Path, hardware: Hardware) -> Callable[[Role], Engine]:
@@ -33,7 +33,9 @@ def test_a_run_uses_the_recogniser_that_suits_the_computer(
     assert isinstance(installed_ports(finder(tmp_path, hardware), tmp_path).recognizer, recognizer)
 
 
-@pytest.mark.parametrize(("hardware", "family"), [(PC, "qwen3"), (MAC, "whisper")])
+@pytest.mark.parametrize(
+    ("hardware", "family"), [(PC, "qwen3"), (MAC, "qwen3"), (SMALL_MAC, "whisper")]
+)
 def test_captions_run_the_model_of_the_transcript_in_crispasr(
     tmp_path: Path, hardware: Hardware, family: str
 ) -> None:

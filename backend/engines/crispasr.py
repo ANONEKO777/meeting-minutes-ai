@@ -18,16 +18,16 @@ log = logging.getLogger(__name__)
 
 PAUSE_MS = 700
 """A pause this long between two characters ends a clause even without punctuation."""
-
-
-ALIGNED_AT_ONCE_MS = 110_000
-"""The aligner takes 120 seconds, and loads its model again each time it is started."""
+ALIGNED_AT_ONCE_MS = 60_000
+"""The aligner takes 120 seconds, but for that it needs 5 GB of the graphics card, more than the
+recogniser. For 60 seconds it is about 3.5 GB. Shorter ones cost time, because it loads its model
+again each time it is started."""
 
 
 class CrispAsr(SpeechProgram):
     """The aligner runs after the recogniser has ended, so a graphics card holds one of them."""
 
-    own_share = 0.7
+    own_share = 0.6
 
     def __init__(self, program: Path, model: Path, aligner: Path, *, cpu: bool = False) -> None:
         super().__init__(program, model, aligner, cpu=cpu)

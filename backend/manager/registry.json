@@ -62,6 +62,36 @@
       "engine": "crispasr"
     },
     {
+      "id": "qwen3-asr-1.7b-q4_k-imatrix",
+      "name": "Qwen3-ASR 1.7B 小型版",
+      "purpose": "把語音轉成文字，中文較準，占用的記憶體較少",
+      "version": "4ce923c5130a538937b4e692d97f80e92414aea7",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "Apache-2.0",
+          "url": "https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF"
+        }
+      ],
+      "files": [
+        {
+          "name": "qwen3-asr-1.7b-q4_k-imatrix.gguf",
+          "url": "https://huggingface.co/cstr/qwen3-asr-1.7b-GGUF/resolve/4ce923c5130a538937b4e692d97f80e92414aea7/qwen3-asr-1.7b-q4_k-imatrix.gguf",
+          "sha256": "361c9881dd8eaead03b4560798f91f69b3500694350a0f2ee6283026d21fb2a0",
+          "size_bytes": 1607208832
+        }
+      ],
+      "paths": [
+        "qwen3-asr-1.7b-q4_k-imatrix.gguf"
+      ],
+      "kind": "asr",
+      "engine": "crispasr"
+    },
+    {
       "id": "qwen3-forced-aligner-0.6b-q8_0",
       "name": "Qwen3 Forced Aligner 0.6B",
       "purpose": "找出每個字的時間",

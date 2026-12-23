@@ -3,8 +3,9 @@
 Only one model is loaded at a time, so a profile needs room for its largest one and not for the sum.
 GPU memory of each model, with where the figure comes from:
 
-- whisper large-v3-turbo about 2.3 GB, Qwen3-ASR with its aligner about 7.2 GB: measured with CUDA
-  on Windows by speech-subtitle-ai (docs/m0-report.md, docs/ZH-ASR-DECISION.md).
+- whisper large-v3-turbo about 2.3 GB, Qwen3-ASR about 4.6 GB, the smaller one about 3.5 GB, and the
+  aligner, which runs after the recogniser has ended, about 3.5 GB: measured with CUDA on Windows
+  (docs/m0/asr.md).
 - Qwen3 8B Q4_K_M: inferred. 4.7 GiB of weights, and about 1.1 GiB for each 8192 tokens of context.
 - The same models on Metal and Vulkan: nobody measured them. The CUDA figures are assumed.
 
@@ -25,6 +26,7 @@ from backend.manager.registry import Asset, Device, Model, Registry, Runtime
 
 WHISPER = "whisper-large-v3-turbo"
 QWEN_ASR = "qwen3-asr-1.7b-q8_0"
+QWEN_ASR_SMALL = "qwen3-asr-1.7b-q4_k-imatrix"
 QWEN_ALIGNER = "qwen3-forced-aligner-0.6b-q8_0"
 QWEN_LLM = "qwen3-8b-q4_k_m"
 SILERO = "silero-vad-onnx-v6.2.3"
@@ -62,11 +64,27 @@ class Profile:
 
 PROFILES = (
     Profile("large", "高階", 11_000, 32_000, QWEN_ASR, QWEN_ALIGNER, QWEN_ASR, True, True, 16_384),
-    Profile("medium", "標準", 7_168, 15_000, WHISPER, None, WHISPER, True, True, 8_192),
+    Profile(
+        *("medium", "標準", 7_168, 15_000),
+        *(QWEN_ASR_SMALL, QWEN_ALIGNER, QWEN_ASR_SMALL, True, True, 8_192),
+    ),
+    Profile(
+        "medium-whisper",
+        "標準（Whisper）",
+        7_168,
+        15_000,
+        WHISPER,
+        None,
+        WHISPER,
+        True,
+        True,
+        8_192,
+    ),
     Profile("small", "精簡", 3_800, 7_500, WHISPER, None, WHISPER, True, False, 8_192),
     Profile("cpu", "只用 CPU", 0, 0, WHISPER, None, None, False, False, 8_192),
 )
-"""From the most demanding to the one that runs anywhere."""
+"""From the most demanding to the one that runs anywhere. `medium-whisper` is for a card that has
+the memory for `medium` and a driver too old for CrispASR."""
 
 _GPU_DEVICE = {
     Platform.WIN_X64: Device.CUDA,
