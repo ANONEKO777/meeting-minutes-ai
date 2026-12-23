@@ -42,6 +42,7 @@ from backend.minutes.merge import (
     candidates,
     settle_decisions,
     settle_tasks,
+    sort_out,
     still_standing,
 )
 from backend.minutes.timeline import Timeline
@@ -257,11 +258,9 @@ class _Assembly:
     def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
         timeline, judge = self._timeline, self._judge
         withdrawn = [item for each in reading.decided for item in each.withdrawn]
-        tasks = reading.tasks
-        decisions = [item for each in reading.decided for item in each.decisions]
-        decided = settle_decisions(
-            [item for item in decisions if not _is_a_task(item, tasks)], judge, timeline
-        )
+        listed = [item for each in reading.decided for item in each.decisions]
+        decisions, tasks = sort_out(listed, reading.tasks, judge)
+        decided = settle_decisions(decisions, judge, timeline)
         standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
         decided = [each for each in decided if each.found in standing]
         settled = settle_tasks(tasks, judge, timeline)
@@ -377,14 +376,6 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
         ActionStatus.OPEN,
         task.evidence,
         Origin.MODEL,
-    )
-
-
-def _is_a_task(decision: Found, tasks: Sequence[FoundTask]) -> bool:
-    """The model sometimes lists who does what among the decisions as well."""
-    lines = set(decision.evidence)
-    return any(
-        lines & set(task.evidence) and likeness(decision.text, task.text) >= 0.5 for task in tasks
     )
 
 

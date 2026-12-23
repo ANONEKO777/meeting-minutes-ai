@@ -95,7 +95,7 @@ class FakeModel:
     """`matters` answers both the decisions and the tasks request of a block, and `notes` the third,
     block by block; the last answer repeats. Without
     `notes` each block gets one topic that points at its last line. `chosen` answers which items go
-    into the summary of a meeting with many."""
+    into the summary of a meeting with many, and `kind` what a matter in both lists is."""
 
     def __init__(
         self,
@@ -103,10 +103,11 @@ class FakeModel:
         notes: Sequence[Answer] = (),
         relation: Callable[[str, str], str] = lambda earlier, later: "不同的事",
         chosen: Answer = '{"chosen": [1]}',
+        kind: str = "待辦",
     ) -> None:
         self._decisions, self._tasks = list(matters), list(matters)
         self._notes = list(notes)
-        self._relation, self._chosen = relation, chosen
+        self._relation, self._chosen, self._kind = relation, chosen, kind
         self.requests: list[str] = []
 
     def __call__(
@@ -132,6 +133,8 @@ class FakeModel:
         elif "relation" in parts:
             earlier, later = re.findall(r"^[前後]者：(.*)$", asked, re.MULTILINE)
             answer = {"why": "", "relation": self._relation(earlier, later)}
+        elif "kind" in parts:
+            answer = {"why": "", "kind": self._kind}
         elif "chapters" in parts:
             answer = {"chapters": [{"first": 1, "title": "全部"}]}
         else:

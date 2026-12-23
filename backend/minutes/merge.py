@@ -19,6 +19,7 @@ F = TypeVar("F", bound=Found)
 _WORTH_ASKING = 0.16
 _WORTH_ASKING_SAME_LINES = 0.06
 _ASKED_FOR_EACH = 3
+_TWINS = 0.4
 
 
 class Relation(StrEnum):
@@ -45,6 +46,20 @@ _SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+_TASK = "待辦"
+_KIND_SYSTEM = f"""你會拿到會議裡的一件事和相關的逐字稿，判斷它在會議紀錄裡是哪一種：
+
+- 「決議」：大家選定或同意的結果，例如選哪一個、日期、金額、規則、做或不做。話說定了就成立。
+- 「{_TASK}」：會後要有某個人動手去做的事，例如寫、改、問、申請、準備。
+
+先在 why 用一句話說明，再選 kind。"""
+_KIND_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"why": {"type": "string"}, "kind": {"enum": ["決議", _TASK]}},
+    "required": ["why", "kind"],
+    "additionalProperties": False,
+}
+
 
 class Judge:
     """Asks the model how two items relate, with the lines both came from in view."""
@@ -65,6 +80,26 @@ class Judge:
             return ask(self._chat, messages, _relation, schema=_SCHEMA, max_tokens=200, attempts=2)
         except ReplyError:
             return Relation.OTHER
+
+    def is_task(self, decision: Found, task: Found) -> bool:
+        """Which of the two one matter is, when the model listed it as both."""
+        lines = self._timeline.ordered(decision.evidence + task.evidence)
+        asked = f"這件事：{decision.text}\n也有人寫成：{task.text}"
+        messages = (
+            Message(role="system", content=_KIND_SYSTEM),
+            Message(role="user", content=f"{asked}\n逐字稿：\n{self._timeline.quote(lines)}"),
+        )
+        try:
+            return ask(self._chat, messages, _is_task, schema=_KIND_SCHEMA, max_tokens=200)
+        except ReplyError:
+            return True
+
+
+def _is_task(reply: str) -> bool:
+    try:
+        return json.loads(reply)["kind"] == _TASK
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ReplyError(f"kind 不對（{exc!r}）") from exc
 
 
 def _relation(reply: str) -> Relation:
@@ -114,6 +149,30 @@ def settle_decisions(found: Sequence[Found], judge: Judge, timeline: Timeline) -
             current.found = replace(current.found, evidence=both)
         held.append(current)
     return held
+
+
+def sort_out(
+    decisions: Sequence[Found], tasks: Sequence[FoundTask], judge: Judge
+) -> tuple[list[Found], list[FoundTask]]:
+    """Each matter in one of the two lists only."""
+    kept: list[Found] = []
+    left = list(tasks)
+    for decision in decisions:
+        lines = set(decision.evidence)
+        twin = next(
+            (
+                task
+                for task in left
+                if lines & set(task.evidence) and likeness(decision.text, task.text) >= _TWINS
+            ),
+            None,
+        )
+        if twin is None:
+            kept.append(decision)
+        elif not judge.is_task(decision, twin):
+            kept.append(decision)
+            left.remove(twin)
+    return kept, left
 
 
 def settle_tasks(found: Sequence[FoundTask], judge: Judge, timeline: Timeline) -> list[FoundTask]:

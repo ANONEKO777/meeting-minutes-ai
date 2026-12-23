@@ -121,6 +121,13 @@ def test_a_task_listed_among_the_decisions_is_only_a_task() -> None:
     assert len(minutes.action_items) == 1
 
 
+def test_a_result_listed_among_the_tasks_is_only_a_decision() -> None:
+    both = matters([decision("伺服器用新竹那台", 3)], [task("伺服器改用新竹那台", 3)])
+    minutes = write(PLAN, FakeModel([both], kind="決議"))
+    assert [each.text for each in minutes.decisions] == ["伺服器用新竹那台"]
+    assert minutes.action_items == ()
+
+
 def test_an_answer_that_says_this_also_points_at_what_it_is_about() -> None:
     transcript = meeting(("s2", "舊的工單要不要搬？"), ("s1", "這個先放著，下次再討論。"))
     model = FakeModel(notes=[notes(("工單", [("舊的工單", [1])]), questions=[("工單搬移", [2])])])
