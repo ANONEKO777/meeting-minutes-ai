@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from backend.live.audio import SAMPLE_RATE, Samples
 from backend.live.segmenter import FRAME_MS, FRAME_SAMPLES, Rules, Segmenter, Stretch
@@ -115,3 +116,20 @@ def test_how_the_samples_arrive_does_not_change_the_finals(step: int) -> None:
         sounds = tuple(sound[: len(sound) // 4] for sound in sounds)
     times = [(s.start_ms, s.end_ms) for s in finals(cut(*sounds, step=step))]
     assert times == [(s.start_ms, s.end_ms) for s in finals(cut(*sounds))]
+
+
+def test_each_frame_is_scored_with_what_the_computer_played_at_that_moment() -> None:
+    heard: list[tuple[float, float]] = []
+
+    def score(frame: NDArray[np.float32], played: NDArray[np.float32]) -> float:
+        heard.append((float(frame[0]), float(played[0])))
+        return 0.0
+
+    segmenter = Segmenter(score)
+    mic, played = np.arange(2048, dtype=np.int16), np.arange(2048, dtype=np.int16) * 2
+    for begin in range(0, 2048, 700):
+        segmenter.feed(mic[begin : begin + 700], played[begin : begin + 700])
+    segmenter.flush()
+
+    assert [round(a * 32768) for a, _ in heard] == [0, 512, 1024, 1536]
+    assert all(b == 2 * a for a, b in heard)

@@ -183,7 +183,7 @@ def scores(batch: NDArray[np.int16]) -> Floats:
 def app_scores(samples: Samples) -> Floats:
     score = speech_score(session())
     frames = samples.astype(np.float32).reshape(-1, WINDOW) / 32768
-    return np.array([score(frame) for frame in frames], dtype=np.float32)
+    return np.array([score(frame, np.zeros_like(frame)) for frame in frames], dtype=np.float32)
 
 
 def keep_scores() -> None:
@@ -241,7 +241,11 @@ def whole_file(probs: Floats) -> Marks:
 def live(probs: Floats) -> Marks:
     """By the live captions, which cut in their own way. They never see the samples here."""
     following = iter(probs.tolist())
-    segmenter = Segmenter(lambda _: next(following))
+
+    def score(_frame: Floats, _played: Floats) -> float:
+        return next(following)
+
+    segmenter = Segmenter(score)
     said = segmenter.feed(np.zeros(len(probs) * WINDOW, dtype=np.int16)) + segmenter.flush()
     return marked([(s.start_ms, s.end_ms) for s in said if s.final], len(probs))
 

@@ -241,6 +241,16 @@ def test_the_microphone_is_recognised_without_what_it_heard_of_the_computer(
         assert np.array_equal(played, system + mic)
 
 
+def test_only_the_microphone_of_two_tracks_is_judged_by_what_the_computer_played(
+    tmp_path: Path,
+) -> None:
+    engines = two_track_engines()
+    with running(tmp_path / "data", engines) as api:
+        api.process(api.recorded(tone(4000), tone(4000)))
+        api.process(api.recorded(tone(4000), b""))
+    assert engines.played == ["system", None, None]
+
+
 def test_a_microphone_track_longer_than_the_computer_sound_keeps_its_end(tmp_path: Path) -> None:
     engines = two_track_engines()
     with running(tmp_path / "data", engines) as api:

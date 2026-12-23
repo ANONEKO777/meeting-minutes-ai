@@ -63,32 +63,36 @@ class Segmenter:
         self._score = score
         self._rules = rules or Rules()
         self._offset_ms = start_ms
-        self._rest: Samples = np.zeros(0, dtype=np.int16)
+        self._rest: Samples = np.zeros((2, 0), dtype=np.int16)
         self._frame = 0
         self._before: list[Samples] = []
         self._open: _Open | None = None
 
-    def feed(self, samples: Samples) -> list[Stretch]:
-        """Take the next samples, any number of them. Returns finals in order, each with at most
-        one partial, for a stretch that is still open."""
-        samples = np.concatenate([self._rest, samples])
-        whole = len(samples) - len(samples) % FRAME_SAMPLES
-        self._rest = samples[whole:]
+    def feed(self, samples: Samples, played: Samples | None = None) -> list[Stretch]:
+        """Take the next samples, any number of them. `played` is what the computer played
+        meanwhile, as long as `samples`, for the microphone. Returns finals in order, each with at
+        most one partial, for a stretch that is still open."""
+        both = np.stack([samples, np.zeros_like(samples) if played is None else played])
+        both = np.concatenate([self._rest, both], axis=1)
+        whole = both.shape[1] - both.shape[1] % FRAME_SAMPLES
+        self._rest = both[:, whole:]
         finals: list[Stretch] = []
         for begin in range(0, whole, FRAME_SAMPLES):
-            finals += self._take(samples[begin : begin + FRAME_SAMPLES])
+            finals += self._take(both[:, begin : begin + FRAME_SAMPLES])
         return finals + self._partial()
 
     def flush(self) -> list[Stretch]:
         """The file has ended: whatever is open is final."""
-        missing = -len(self._rest) % FRAME_SAMPLES
-        finals = self._take(np.pad(self._rest, (0, missing))) if len(self._rest) else []
-        self._rest = self._rest[:0]
+        left = self._rest.shape[1]
+        missing = ((0, 0), (0, FRAME_SAMPLES - left))
+        finals = self._take(np.pad(self._rest, missing)) if left else []
+        self._rest = self._rest[:, :0]
         return finals + self._finish()
 
-    def _take(self, frame: Samples) -> list[Stretch]:
+    def _take(self, both: Samples) -> list[Stretch]:
         rules = self._rules
-        score = self._score(frame.astype(np.float32) / 32768.0)
+        frame, _ = both
+        score = self._score(*(both.astype(np.float32) / 32768.0))
         index, self._frame = self._frame, self._frame + 1
         if self._open is None:
             if score < rules.speech_from:

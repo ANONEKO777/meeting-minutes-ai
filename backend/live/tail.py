@@ -48,7 +48,8 @@ class TracksTail:
         self._mic: Samples = np.zeros(0, dtype=np.int16)
         self._played = self._mic
 
-    def read(self) -> dict[Track, Samples]:
+    def read(self) -> dict[Track, tuple[Samples, Samples | None]]:
+        """With the microphone comes what the computer played meanwhile."""
         mic, system = (tail.read() for tail in self._tails.values())
         self._mic = np.concatenate([self._mic, mic])
         self._played = np.concatenate([self._played, system])
@@ -57,6 +58,7 @@ class TracksTail:
         # The recorder writes one track after the other, so one may be a step ahead. Less than a
         # block, 32 ms, waits for more.
         both = min(len(self._mic), len(self._played)) // BLOCK * BLOCK
-        clean = self._echo.remove(self._mic[:both], self._played[:both])
+        played = self._played[:both]
+        clean = self._echo.remove(self._mic[:both], played)
         self._mic, self._played = self._mic[both:], self._played[both:]
-        return {Track.MIC: clean, Track.SYSTEM: system}
+        return {Track.MIC: (clean, played), Track.SYSTEM: (system, None)}

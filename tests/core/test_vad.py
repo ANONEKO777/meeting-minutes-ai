@@ -31,9 +31,10 @@ def tone(level_db: float, frames: int) -> Sound:
     return np.sin(at / 5) * np.float32(np.sqrt(2) * 10 ** (level_db / 20))
 
 
-def scores(*sounds: Sound) -> list[float]:
+def scores(*sounds: Sound, played_db: float = -90) -> list[float]:
     score = vad.speech_score(Network())
-    return [score(frame) for frame in np.concatenate(sounds).reshape(-1, vad.WINDOW_SAMPLES)]
+    frames = np.concatenate(sounds).reshape(-1, vad.WINDOW_SAMPLES)
+    return [score(frame, tone(played_db, 1)) for frame in frames]
 
 
 @pytest.mark.parametrize("level_db", [-20, -35, -48])
@@ -53,7 +54,12 @@ def test_a_copy_that_would_clip_does_not_count() -> None:
 
     score = vad.speech_score(HearsOnlyClipping())
     for level_db in range(-60, -5):
-        assert score(tone(level_db, 1)) == 0.0
+        assert score(tone(level_db, 1), tone(-90, 1)) == 0.0
+
+
+def test_a_quiet_sound_does_not_count_on_the_microphone_while_the_computer_plays() -> None:
+    assert scores(tone(-45, 5), played_db=-30) == [0.0] * 5
+    assert scores(tone(-20, 5), played_db=-30) == [1.0] * 5
 
 
 def test_a_slammed_door_deafens_for_one_second_only() -> None:

@@ -73,6 +73,8 @@ class FakeEngines:
         }
     )
     ran: list[str] = field(default_factory=list[str])
+    played: list[str | None] = field(default_factory=list[str | None])
+    """For each track, the one the voice detector was told the computer played meanwhile."""
     heard: dict[Track, NDArray[np.int16]] = field(default_factory=dict[Track, NDArray[np.int16]])
     """What the recognizer was given of each track."""
     asked_people: list[int | None] = field(default_factory=list[int | None])
@@ -95,9 +97,15 @@ class FakeEngines:
                     raise Cancelled
 
     def speech(
-        self, wav: Path, *, progress: Callable[[float], None], cancel: threading.Event
+        self,
+        wav: Path,
+        *,
+        played: Path | None = None,
+        progress: Callable[[float], None],
+        cancel: threading.Event,
     ) -> list[Span]:
         self._enter("vad", cancel)
+        self.played.append(played.stem if played else None)
         progress(0.5)
         return self.spans
 
