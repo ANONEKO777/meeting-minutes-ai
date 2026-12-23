@@ -57,7 +57,6 @@ Item = TypeVar("Item", Note, ActionItem)
 
 _STEPS_AFTER_BLOCKS = 3
 _REPLACING = "（取代先前的「"
-_PROPOSED = "有人提議："
 _OPENING = re.compile("^(?:建議|決定|決議|考慮|提議|確定|確認)")
 _BEFORE = re.compile("(?:之前|以前|前)$")
 """「下週五」 and 「下週五之前」 are one deadline."""
@@ -172,6 +171,7 @@ class _ByHand:
     decisions: tuple[Note, ...] = ()
     action_items: tuple[ActionItem, ...] = ()
     open_questions: tuple[Note, ...] = ()
+    proposals: tuple[Note, ...] = ()
     points: tuple[tuple[Chapter, Note], ...] = ()
     summary: str | None = None
     removed: Removed = Removed()
@@ -184,6 +184,7 @@ class _ByHand:
             tuple(item for item in keep.decisions if item.origin is Origin.USER),
             tuple(item for item in keep.action_items if item.origin is Origin.USER),
             tuple(item for item in keep.open_questions if item.origin is Origin.USER),
+            tuple(item for item in keep.proposals if item.origin is Origin.USER),
             tuple(
                 (chapter, point)
                 for chapter in keep.chapters
@@ -196,8 +197,9 @@ class _ByHand:
 
     def fresh_ids(self) -> Iterator[ItemId]:
         gone = self.removed
-        items = (*self.decisions, *self.action_items, *self.open_questions)
-        items += (*gone.decisions, *gone.action_items, *gone.open_questions, *gone.points)
+        items = (*self.decisions, *self.action_items, *self.open_questions, *self.proposals)
+        items += (*gone.decisions, *gone.action_items, *gone.open_questions, *gone.proposals)
+        items += gone.points
         taken = {item.id for item in items} | {point.id for _, point in self.points}
         return (each for n in itertools.count(1) if (each := ItemId(f"i{n}")) not in taken)
 
@@ -220,16 +222,12 @@ class _Assembly:
 
     def minutes(self, reading: _Reading) -> Minutes:
         decided, tasks = settle(reading.decided, reading.tasks, self._judge, self._timeline)
-        questions = [item for each in reading.notes for item in each.questions]
-        hand = self._hand
-        written = [
-            Found(each.text, each.evidence) for each in (*hand.decisions, *hand.action_items)
-        ]
-        settled = [*(each.found for each in decided), *tasks, *written]
-        questions += self._still_open(reading.proposed, settled)
-        questions = _distinct(questions)
+        questions = _distinct([item for each in reading.notes for item in each.questions])
+        settled = [*(each.found for each in decided), *tasks]
+        proposed = _distinct(self._still_open(reading.proposed, settled))
         self._step()
 
+        hand = self._hand
         ids = hand.fresh_ids()
         decisions = [
             Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
@@ -246,29 +244,36 @@ class _Assembly:
             for item in questions
             if not self._already(hand.open_questions, item)
         ]
+        settled_by_hand = (*hand.decisions, *hand.action_items)
+        proposals = [
+            Note(next(ids), item.text, item.evidence, Origin.MODEL)
+            for item in proposed
+            if not self._already((*settled_by_hand, *hand.proposals), item)
+        ]
         gone = hand.removed
         left = self._left
-        gone_proposals = _proposals(gone.open_questions)
         decisions = self._not_removed(decisions, gone.decisions, left.decisions)
-        moved = (*gone.action_items, *gone_proposals)
+        moved = (*gone.action_items, *gone.proposals)
         decisions = self._not_moved(decisions, moved, left.decisions)
+        elsewhere = (*hand.action_items, *hand.proposals)
+        decisions = self._not_elsewhere(decisions, elsewhere, left.decisions)
         decisions = [*hand.decisions, *decisions]
         action_items = self._not_removed(action_items, gone.action_items, left.action_items)
-        moved = (*gone.decisions, *gone_proposals)
+        moved = (*gone.decisions, *gone.proposals)
         action_items = self._not_moved(action_items, moved, left.action_items)
+        elsewhere = (*hand.decisions, *hand.proposals)
+        action_items = self._not_elsewhere(action_items, elsewhere, left.action_items)
         action_items = [*hand.action_items, *action_items]
         open_questions = self._not_removed(open_questions, gone.open_questions, left.open_questions)
-        proposals = _proposals(open_questions)
+        open_questions = [*hand.open_questions, *open_questions]
+        proposals = self._not_removed(proposals, gone.proposals, left.proposals)
         moved = (*gone.decisions, *gone.action_items)
-        shown = self._not_moved(proposals, moved, _proposals(left.open_questions))
-        away = {each.id for each in proposals} - {each.id for each in shown}
-        open_questions = [
-            *hand.open_questions,
-            *(each for each in open_questions if each.id not in away),
-        ]
+        proposals = self._not_moved(proposals, moved, left.proposals)
+        proposals = [*hand.proposals, *proposals]
         decisions.sort(key=self._place)
         action_items.sort(key=self._place)
         open_questions.sort(key=self._place)
+        proposals.sort(key=self._place)
 
         topics = [topic for each in reading.notes for topic in each.topics]
         grouped = group(self._chat, topics, self._timeline)
@@ -289,13 +294,14 @@ class _Assembly:
             self._terms([term for each in reading.notes for term in each.terms]),
             gone,
             tuple(Span(block.start_ms, block.end_ms) for block in reading.failed),
+            tuple(proposals),
         )
 
     def _still_open(self, proposed: Sequence[Found], settled: Sequence[Found]) -> list[Found]:
-        """What was proposed and not settled at another place of the meeting. It goes with the open
-        questions, because the team still has to answer it."""
+        """What was proposed and not settled at another place of the meeting, in the words a
+        decision would have."""
         return [
-            replace(item, text=f"{_PROPOSED}{_OPENING.sub('', item.text)}")
+            replace(item, text=_OPENING.sub("", item.text))
             for item in proposed
             if all(
                 self._judge.compared(item, each) is Relation.OTHER
@@ -319,6 +325,21 @@ class _Assembly:
 
         written = [Found(each.text, each.evidence) for each in by_hand]
         return any(same(each) for each in candidates(item, written))
+
+    def _not_elsewhere(
+        self, items: Sequence[Item], by_hand: Sequence[Note | ActionItem], left: Sequence[Item]
+    ) -> list[Item]:
+        """`items` without those the person has in another list, because they turned a decision into
+        a task or back. When the model had the matter in both lists, the other is among those
+        `left`."""
+
+        def held(item: Item) -> bool:
+            new = Found(item.text, item.evidence)
+            if any(are_twins(new, Found(each.text, each.evidence)) for each in left):
+                return False
+            return self._already(by_hand, new)
+
+        return [item for item in items if not held(item)]
 
     def _not_removed(
         self, items: Sequence[Item], removed: Sequence[Item], left: Sequence[Item]
@@ -480,15 +501,6 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
         task.evidence,
         Origin.MODEL,
     )
-
-
-def _proposals(questions: Sequence[Note]) -> list[Note]:
-    """Those of the open questions that are proposals, in the words a decision would have."""
-    return [
-        replace(each, text=each.text.removeprefix(_PROPOSED))
-        for each in questions
-        if each.text.startswith(_PROPOSED)
-    ]
 
 
 def _due(item: Note | ActionItem) -> str | None:
