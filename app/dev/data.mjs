@@ -1,6 +1,8 @@
 // Made-up meetings. Nobody said any of this.
 
 const NAMES = ["雅婷", "柏翰", "怡君", "冠宇", "淑芬", null];
+/** The list of names. In the meetings below one more name, 冠宇, was heard wrong. */
+export const NAMES_KEPT = ["雅婷", "柏翰"];
 const SAYINGS = [
   "我們先看上週的進度，登入頁面已經改完了。",
   "測試環境昨天晚上又斷線，我早上重開才恢復。",
@@ -15,7 +17,7 @@ const SAYINGS = [
   "那就把匯出功能往後排，第一版先不做。",
   "預算的部分還要等主管確認，下次開會再說。",
   "我這邊沒有問題。",
-  "Kubernetes 的設定檔我看不太懂，可以請冠宇幫我看一下嗎？",
+  "Kubernetes 的設定檔我看不太懂，可以請冠羽幫我看一下嗎？",
   "可以，下午兩點以後我都有空。",
   "還有一件事，下週三有同仁請假，值班表要調整。",
   "我們要不要把每日站立會議改成一週三次？",
@@ -62,7 +64,7 @@ export function minutesOf(transcript, duration_ms, chapters = 6) {
   const action = (id, text, owner, owner_text, due, status, ...evidence) => ({ ...note(id, text, ...evidence), owner, owner_text, due, status });
   return {
     summary:
-      "團隊確認第一版在月底交付，匯出功能延到下一版。API 回應時間約八百毫秒，先加上 cache 再評估是否調整資料庫。報表和後台的數字相差約百分之三，原因還在查。預算要等主管確認。",
+      "團隊確認第一版在月底交付，匯出功能延到下一版。API 回應時間約八百毫秒，先加上 cache 再評估是否調整資料庫。報表和後台的數字相差約百分之三，原因還在查。部署環境請冠羽協助，預算要等主管確認。",
     summary_origin: "model",
     chapters: Array.from({ length: chapters }, (_, i) => ({
       id: `c${i + 1}`,
@@ -90,6 +92,7 @@ export function minutesOf(transcript, duration_ms, chapters = 6) {
       { text: "API", kind: "term", count: 12, first: at(0.1) },
       { text: "cache", kind: "term", count: 8, first: at(0.2) },
       { text: "Kubernetes", kind: "product", count: 4, first: at(0.3) },
+      { text: "冠羽", kind: "person", count: 4, first: at(0.3) },
       { text: "值班表", kind: "term", count: 3, first: at(0.4) },
     ],
     removed: { points: [], decisions: [], action_items: [], open_questions: [] },

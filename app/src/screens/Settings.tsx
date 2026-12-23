@@ -6,6 +6,7 @@ import { ended } from "../logic/job";
 import { go, useApp } from "../state/app";
 import { useStore } from "../state/store";
 import { Button, Notice, Top, copyText } from "../ui/kit";
+import { NameList } from "./Names";
 import { Computer, Models } from "./Setup";
 
 export function SettingsScreen() {
@@ -14,6 +15,10 @@ export function SettingsScreen() {
     <>
       <Top title={<h1>設定</h1>} back={() => go({ kind: "home" })} />
       <main className="page">
+        <section>
+          <h2>詞彙表</h2>
+          <NameList />
+        </section>
         <section>
           <h2>模型</h2>
           <Models />

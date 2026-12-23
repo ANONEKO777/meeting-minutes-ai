@@ -1,13 +1,14 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { BookPlus, MoreHorizontal, PenLine, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { ACTION_STATUSES, type ActionItem, type ActionStatus, type Minutes, type Note, type Transcript, type Utterance, readItemId } from "../api/types";
 import { type Place, addItem, editAction, editItem, editSummary, removeItem, restoreItem } from "../logic/edits";
 import { clock, nameOf, speakerName } from "../logic/format";
 import { lineAt } from "../logic/lines";
 import { useApp } from "../state/app";
 import { usePlayer } from "../state/player";
-import { Button, Editable, Empty, IconButton, TextEditor, cx } from "../ui/kit";
+import { Button, Editable, Empty, IconButton, TextEditor, cx, openMenu } from "../ui/kit";
 import type { Editing } from "./Meeting";
+import { useNames } from "./Names";
 
 const STATUS: Readonly<Record<ActionStatus, string>> = { open: "未完成", done: "已完成", cancelled: "取消" };
 
@@ -23,6 +24,7 @@ interface Props {
 
 export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onRun }: Props) {
   const { toast } = useApp();
+  const names = useNames();
   const byId = useMemo(() => new Map(transcript.utterances.map((u) => [u.id, u])), [transcript]);
   const { locked } = editing;
   const remove = (note: Note) => {
@@ -49,6 +51,14 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
     </li>
   );
   const adding = (place: Place, label: string) => <Add label={label} place={place} transcript={transcript} editing={editing} />;
+
+  const termMenu = (anchor: HTMLElement, term: string) => {
+    const listed = names.list?.includes(term) ?? false;
+    openMenu(anchor, `「${term}」`, [
+      { label: "更正聽錯的字…", icon: <PenLine size={15} />, disabled: locked, run: () => editing.correct(term) },
+      { label: listed ? "已經在詞彙表裡" : "加進詞彙表", icon: <BookPlus size={15} />, disabled: listed || names.list === null, run: () => names.add(term) },
+    ]);
+  };
 
   const { gaps } = minutes;
   const nothing = gaps.length === 0 && minutes.summary === "" && minutes.decisions.length + minutes.action_items.length + minutes.chapters.length + minutes.open_questions.length === 0;
@@ -129,7 +139,7 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
           <p className="hint">這場會議沒有找到專有名詞。</p>
         ) : (
           <>
-            <p className="hint">按名詞會在逐字稿裡搜尋，方便檢查有沒有聽錯。</p>
+            <p className="hint">按名詞會搜尋逐字稿，看看有沒有聽錯。聽錯了，按右邊的「⋯」一次改好。</p>
             <ul>
               {minutes.terms.map((t) => (
                 <li key={t.text}>
@@ -137,6 +147,9 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
                     {t.text}
                     <span className="quiet">{t.count} 次</span>
                   </button>
+                  <IconButton label={`「${t.text}」的動作`} onClick={(e) => termMenu(e.currentTarget, t.text)}>
+                    <MoreHorizontal size={16} />
+                  </IconButton>
                 </li>
               ))}
             </ul>

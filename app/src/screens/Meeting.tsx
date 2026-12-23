@@ -1,8 +1,9 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, MoreHorizontal, RefreshCw, Users } from "lucide-react";
+import { BookOpenText, Download, MoreHorizontal, RefreshCw, Users } from "lucide-react";
 import { messageOf } from "../api/client";
 import { saveFileAs, stopCapture } from "../api/shell";
 import { type ExportFormat, type MeetingDetail, type MeetingId, type Minutes, STEPS, type Step, type Transcript } from "../api/types";
+import { type Correction, type Rewording, correct, reword, takeBack } from "../logic/correct";
 import { fileName, span, when } from "../logic/format";
 import { type JobState, STEP_NAMES, ended, stepOf } from "../logic/job";
 import { go, useApp } from "../state/app";
@@ -10,9 +11,11 @@ import { useStorePart } from "../state/store";
 import { Captions } from "../ui/Captions";
 import { type Loaded } from "../ui/hooks";
 import { Button, Dialog, Editable, Empty, IconButton, Notice, Progress, Top, copyText, cx, openMenu } from "../ui/kit";
+import { CorrectDialog } from "./Correct";
 import { PeopleField } from "./Home";
 import { MindMapTab } from "./MindMap";
 import { MinutesTab } from "./Minutes";
+import { useNames } from "./Names";
 import { PlayerBar } from "./PlayerBar";
 import { StatsTab } from "./Stats";
 import { TranscriptTab } from "./Transcript";
@@ -38,6 +41,8 @@ export interface Editing {
   readonly locked: boolean;
   readonly transcript: (change: (t: Transcript) => Transcript, send: () => Promise<void>, alsoMinutes?: (m: Minutes) => Minutes) => void;
   readonly minutes: (change: (m: Minutes) => Minutes) => void;
+  /** Asks for the right spelling of `name`, then changes it everywhere in the meeting. */
+  readonly correct: (name: string) => void;
 }
 
 export function MeetingScreen({ id }: { readonly id: MeetingId }) {
@@ -72,13 +77,16 @@ export function MeetingScreen({ id }: { readonly id: MeetingId }) {
 }
 
 function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail; readonly setDetail: (d: MeetingDetail) => void; readonly reload: () => Promise<void> }) {
-  const { api, online, jobs, player, recorder, fail, toast } = useApp();
+  const { api, online, jobs, player, recorder, names, fail, toast } = useApp();
+  const { list, told } = useNames();
   const { meeting, transcript, minutes } = detail;
   const { id, last_run } = meeting;
   const job = useStorePart(jobs.states, (s) => s[id]);
   const [tab, setTab] = useState<Tab>("transcript");
   const [query, setQuery] = useState("");
   const [again, setAgain] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [correcting, setCorrecting] = useState<string | null>(null);
   const running = meeting.state === "processing" || (job !== undefined && !ended(job));
   const locked = running || !online;
 
@@ -115,9 +123,31 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
         const next = edit(m);
         change({ minutes: next }, () => api.saveMinutes(id, next));
       },
+      correct: setCorrecting,
     }),
     [locked, change, api, id],
   );
+
+  const write = (words: Rewording) => {
+    const { transcript: t } = latest.current;
+    if (t) change({ transcript: reword(t, words.lines), ...(words.minutes ? { minutes: words.minutes } : {}) }, () => api.reword(id, words));
+  };
+  const correctAll = (correction: Correction, added: boolean) => {
+    setCorrecting(null);
+    const { transcript: t, minutes: m } = latest.current;
+    if (!t) return;
+    const before = { transcript: t, minutes: m };
+    const done = correct(before, correction);
+    write(done);
+    // The search goes with the name, so that the corrected lines are the ones that show.
+    setQuery((q) => (q.trim() === correction.from ? correction.to : q));
+    const undo = () => {
+      const { transcript: now, minutes } = latest.current;
+      if (now) write(takeBack(before, done, { transcript: now, minutes }));
+      if (added) void names.remove(correction.to).catch(fail);
+    };
+    toast({ text: `已把「${correction.from}」都改成「${correction.to}」${added ? "，也加進詞彙表" : ""}。`, tone: "note", stays: true, action: { label: "復原", run: undo } });
+  };
 
   const run = async (from?: Step) => {
     try {
@@ -213,6 +243,7 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
             openMenu(e.currentTarget, "其他動作", [
               { label: "重新整理會議紀錄", icon: <RefreshCw size={15} />, run: () => void run("minutes") },
               { label: "重新分辨說話者…", icon: <Users size={15} />, run: () => setAgain(true) },
+              ...(told && list !== null && list.length > 0 ? [{ label: "用詞彙表重新辨識…", icon: <BookOpenText size={15} />, run: () => setListening(true) }] : []),
             ])
           }
         >
@@ -270,6 +301,32 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
       )}
       <PlayerBar transcript={transcript} minutes={minutes} onShow={showTranscript} showing={tab === "transcript"} />
 
+      {correcting !== null && transcript && <CorrectDialog from={correcting} words={{ transcript, minutes }} onClose={() => setCorrecting(null)} onCorrect={correctAll} />}
+      {listening && (
+        <Dialog
+          title="用詞彙表重新辨識"
+          onClose={() => setListening(false)}
+          footer={
+            <>
+              <Button onClick={() => setListening(false)}>取消</Button>
+              <Button
+                look="main"
+                type="submit"
+                data-testid="confirm-listen"
+                onClick={() => {
+                  setListening(false);
+                  void run();
+                }}
+              >
+                重新辨識
+              </Button>
+            </>
+          }
+        >
+          <p>會用現在的詞彙表重新聽一次整場錄音，再重新整理會議紀錄。可能要花和第一次整理差不多的時間。</p>
+          <p>你改過的句子、決議和待辦都會留著。</p>
+        </Dialog>
+      )}
       {again && (
         <AgainDialog
           count={meeting.speaker_count}

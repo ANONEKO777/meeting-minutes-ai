@@ -5,7 +5,7 @@ import { pipeline, Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { LIVE, minutesOf, transcriptOf } from "./data.mjs";
+import { LIVE, NAMES_KEPT, minutesOf, transcriptOf } from "./data.mjs";
 
 const TOKEN = "dev";
 const RATE = 16000;
@@ -39,6 +39,8 @@ const KNOBS = {
   update: "available",
   /** What the model cannot read in the next minutes, as [start, end] in ms. */
   gaps: [],
+  /** Whether the speech model of this computer is told the names. */
+  usesTerms: true,
 };
 
 /** One second of a quiet tone. It holds whole waves, so seconds can follow each other. */
@@ -107,7 +109,7 @@ function writtenAgain(fresh, old, gaps) {
 }
 
 export function createMock() {
-  let knobs, meetings, jobs, live, saved, levels, installed, download, recording;
+  let knobs, meetings, jobs, live, saved, levels, installed, download, recording, terms;
   const windows = new Set();
   const reset = () => {
     for (const job of jobs?.values() ?? []) job.cancel();
@@ -122,6 +124,7 @@ export function createMock() {
     installed = false;
     download = null;
     recording = null;
+    terms = NAMES_KEPT;
   };
   reset();
 
@@ -263,7 +266,7 @@ export function createMock() {
 
   const setup = () => ({
     hardware: { gpu_name: "NVIDIA GeForce RTX 4070", vram_bytes: 12282 * 2 ** 20, ram_bytes: 32 * 2 ** 30, disk_free_bytes: knobs.setup === "tight" ? 3e9 : 268e9 },
-    profile: { id: "gpu", label: "顯示卡，標準", reason: "這張顯示卡放得下完整的模型，一小時的會議大約幾分鐘可以整理完。", warnings: knobs.setup === "slow" ? ["這台電腦沒有合用的顯示卡，整理的時間會比會議本身還長。"] : [] },
+    profile: { id: "gpu", label: "顯示卡，標準", reason: "這張顯示卡放得下完整的模型，一小時的會議大約幾分鐘可以整理完。", warnings: knobs.setup === "slow" ? ["這台電腦沒有合用的顯示卡，整理的時間會比會議本身還長。"] : [], uses_terms: knobs.usesTerms },
     models: [
       ["asr", "Qwen3-ASR 1.7B", "把聲音寫成文字", 3.4e9, "Apache-2.0"],
       ["diar", "3D-Speaker CAM++", "分辨是誰在說話", 0.04e9, "Apache-2.0"],
@@ -394,6 +397,20 @@ export function createMock() {
       },
     ],
     ["PUT", "/api/meetings/:id/minutes", ({ id, body }) => (find(id).minutes = body)],
+    [
+      "PUT",
+      "/api/meetings/:id/wording",
+      ({ id, body }) => {
+        const r = idle(id);
+        const known = new Map(r.transcript.utterances.map((u) => [u.id, u]));
+        if (body.lines.some((l) => !known.has(l.id))) throw new Refusal(404, "utterance_not_found", "找不到這句話。");
+        for (const { id: line, text, origin } of body.lines) Object.assign(known.get(line), { text, origin });
+        if (body.minutes) r.minutes = body.minutes;
+        return r.transcript;
+      },
+    ],
+    ["GET", "/api/terms", () => ({ terms })],
+    ["PUT", "/api/terms", ({ body }) => ({ terms: (terms = tidy(body.terms)) })],
     ["GET", "/api/setup", setup],
     [
       "POST",
@@ -459,6 +476,14 @@ export function createMock() {
     update_install: () => new Promise((resolve) => setTimeout(() => resolve(null), 800)),
   };
 
+  /** The part of backend/core/terms.py that shows in the page. */
+  function tidy(written) {
+    const names = written.flatMap((t) => t.split(/[\r\n\t,，、;；|]+/)).map((t) => t.trim()).filter(Boolean);
+    const short = names.find((n) => [...n].length < 2);
+    if (short) throw new Refusal(422, "term_too_short", `「${short}」只有一個字，請寫完整的名稱。`);
+    return [...new Set(names)];
+  }
+
   const readBody = async (req) => {
     const parts = [];
     for await (const p of req) parts.push(p);
@@ -477,6 +502,7 @@ export function createMock() {
       if (path === "/dev/control") return json(200, Object.assign(knobs, await readBody(req)));
       if (path === "/dev/reset") return reset(), json(200, {});
       if (path === "/dev/saved") return json(200, saved);
+      if (path === "/dev/terms") return json(200, terms);
       if (path === "/dev/meetings") return json(200, Object.fromEntries(meetings));
       if (path === "/dev/capture-notice") {
         const notice = await readBody(req);

@@ -149,6 +149,43 @@ const SCREENS = {
     await s.id("download").click();
     await s.p.waitForTimeout(3000);
   },
+  "35-names": async (s) => {
+    await s.open("settings");
+    await s.id("names").fill("陳柏翰、林郁婷、星橋專案、聯發科、Kubernetes、PostgreSQL");
+    await s.id("save-names").click();
+    await s.p.getByText("已儲存").waitFor();
+  },
+  "36-names-whisper": async (s, mock) => {
+    await mock.control({ usesTerms: false });
+    await s.open("settings");
+    await s.id("names").fill("陳柏翰\n林");
+    await s.id("save-names").click();
+    await s.p.getByRole("alert").waitFor();
+  },
+  "37-term-menu": async (s) => {
+    await SCREENS["16-minutes"](s);
+    await s.p.getByRole("button", { name: "「冠羽」的動作" }).click();
+  },
+  "38-correct": async (s) => {
+    await SCREENS["37-term-menu"](s);
+    await menu(s, "更正聽錯的字…").click();
+    await s.id("right-name").fill("冠宇");
+  },
+  "39-corrected": async (s) => {
+    await SCREENS["38-correct"](s);
+    await s.id("correct-all").click();
+    await s.button("復原").waitFor();
+  },
+  "40-search-correct": async (s) => {
+    await s.open("meeting/m-week");
+    await s.id("search").fill("冠羽");
+    await s.button("全部更正…").waitFor();
+  },
+  "41-listen-again": async (s) => {
+    await s.open("meeting/m-week");
+    await s.id("more").click();
+    await menu(s, "用詞彙表重新辨識…").click();
+  },
   "22-settings": async (s) => {
     await s.open("settings");
     await s.id("update-check").click();

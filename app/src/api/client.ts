@@ -14,6 +14,7 @@ import {
   readJobId,
   readMeeting,
 } from "./types";
+import type { Rewording } from "../logic/correct";
 import { type Setup, readSetup } from "./setup";
 
 export interface Backend {
@@ -37,6 +38,7 @@ export const NO_ANSWER = "no_answer";
 export const messageOf = (e: unknown): string =>
   e instanceof ApiError ? e.message : typeof e === "string" && e !== "" ? e : "發生沒有預期到的問題。請再試一次。";
 
+const readTerms = object({ terms: list(text) });
 const readError = object({ error: object({ code: text, message: text }) });
 
 async function errorOf(res: Response): Promise<ApiError> {
@@ -125,6 +127,9 @@ export class Api {
   async saveMinutes(id: MeetingId, minutes: Minutes): Promise<void> {
     await this.send("PUT", `/api/meetings/${id}/minutes`, minutes);
   }
+  async reword(id: MeetingId, change: Rewording): Promise<void> {
+    await this.send("PUT", `/api/meetings/${id}/wording`, { lines: change.lines, minutes: change.minutes });
+  }
   async exportAs(id: MeetingId, format: ExportFormat): Promise<Uint8Array> {
     return new Uint8Array(await (await this.send("GET", `/api/meetings/${id}/export?format=${format}`)).arrayBuffer());
   }
@@ -135,6 +140,10 @@ export class Api {
     // Starting answers once the model is loaded, and stopping once the last words are written.
     await this.send("POST", `/api/live/${id}/${what}`, {}, LIVE_LIMIT_MS);
   }
+
+  terms = async (): Promise<readonly string[]> => (await this.get("/api/terms", readTerms)).terms;
+  /** Takes names as they were typed or pasted, and answers with the list that is kept. */
+  saveTerms = async (written: readonly string[]): Promise<readonly string[]> => readTerms(await (await this.send("PUT", "/api/terms", { terms: written })).json(), "/api/terms").terms;
 
   setup = (): Promise<Setup> => this.get("/api/setup", readSetup);
   download = async (ids: readonly string[]): Promise<JobId> => (await this.post("/api/setup/downloads", { ids }, object({ job_id: readJobId }))).job_id;
