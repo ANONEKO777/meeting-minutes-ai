@@ -734,9 +734,16 @@ def test_an_item_also_points_at_the_line_that_says_its_number() -> None:
         ("我們會晚一個星期完成。", "項目延後一星期完成", "專案延後一星期完成"),
         ("檢查項目要再加一欄。", "檢查項目要加一欄", "檢查項目要加一欄"),
         ("視訊會議改到早上。", "視頻會議改到早上", "視訊會議改到早上"),
+        ("晚上的巡視要多幾趟。", "提高巡視頻率", "提高巡視頻率"),
         ("這個項目延後。", "這個項目延後", "這個項目延後"),
     ],
-    ids=["a project", "one of a list", "a call is no film", "what somebody said stays"],
+    ids=[
+        "a project",
+        "one of a list",
+        "a call is no film",
+        "how often somebody looks is no film",
+        "what somebody said stays",
+    ],
 )
 def test_mainland_words_become_taiwans(said: str, written: str, shown: str) -> None:
     model = FakeModel([matters([decision(written, 1, quote=said)])])
