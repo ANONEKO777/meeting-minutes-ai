@@ -301,7 +301,7 @@ class _Assembly:
             old = [
                 Found(each.text, each.evidence)
                 for each in removed
-                if _terms_of_task(each) == _terms_of_task(item)
+                if self._same_task(each, item)
                 # An edit of the transcript may have taken all its lines away.
                 and (not each.evidence or lines & set(each.evidence))
             ]
@@ -333,8 +333,7 @@ class _Assembly:
             old = [
                 Found(each.text, each.evidence)
                 for each in removed
-                if _terms_of_task(each) == _terms_of_task(item)
-                and figures(each.text) == figures(new.text)
+                if self._same_task(each, item) and figures(each.text) == figures(new.text)
             ]
             return any(
                 self._judge.compared(each, new) is Relation.SAME
@@ -343,6 +342,24 @@ class _Assembly:
             )
 
         return [item for item in items if not moved(item)]
+
+    def _same_task(self, one: Note | ActionItem, other: Note | ActionItem) -> bool:
+        """Whether nothing in who and when tells the two apart. The model may name the owner in one
+        run and leave it out in the next, or write a name for a speaker who has none."""
+        if _due(one) != _due(other):
+            return False
+        if not (isinstance(one, ActionItem) and isinstance(other, ActionItem)):
+            return True
+        if one.owner and other.owner:
+            return one.owner == other.owner
+        first, second = self._owner_name(one), self._owner_name(other)
+        return first is None or second is None or first == second
+
+    def _owner_name(self, item: ActionItem) -> str | None:
+        """None too when the owner is a speaker nobody has named."""
+        if item.owner is None:
+            return item.owner_text
+        return next((s.name for s in self._transcript.speakers if s.id == item.owner), None)
 
     def _chapters(
         self, topics: Sequence[Topic], hand: _ByHand, ids: Iterator[ItemId]
@@ -433,10 +450,8 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
     )
 
 
-def _terms_of_task(item: Note | ActionItem) -> tuple[str | None, ...]:
-    if not isinstance(item, ActionItem):
-        return (None, None, None)
-    return (item.owner, item.owner_text, item.due and _BEFORE.sub("", item.due))
+def _due(item: Note | ActionItem) -> str | None:
+    return _BEFORE.sub("", item.due) if isinstance(item, ActionItem) and item.due else None
 
 
 def _distinct(items: Sequence[Found]) -> list[Found]:

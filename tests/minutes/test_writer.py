@@ -452,22 +452,36 @@ def test_only_the_same_matter_counts_as_deleted(deleted: Note, relation: str, sh
 
 
 @pytest.mark.parametrize(
-    ("owner", "due", "shown"),
+    ("owner", "owner_text", "due", "shown"),
     [
-        ("s2", "下週三", False),
-        ("s2", "下週三之前", False),
-        ("s1", "下週三", True),
-        ("s2", "明天", True),
+        ("s2", None, "下週三", False),
+        ("s2", None, "下週三之前", False),
+        (None, None, "下週三", False),
+        (None, "志豪", "下週三", False),
+        ("s1", None, "下週三", True),
+        (None, "Kevin", "下週三", True),
+        ("s2", None, "明天", True),
+        ("s2", None, None, True),
     ],
-    ids=["the same", "the same date in other words", "another owner", "another date"],
+    ids=[
+        "the same",
+        "the same date in other words",
+        "no owner",
+        "the name of the speaker",
+        "another speaker",
+        "another name",
+        "another date",
+        "no date",
+    ],
 )
 def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
-    owner: str, due: str, shown: bool
+    owner: str | None, owner_text: str | None, due: str | None, shown: bool
 ) -> None:
     deleted = replace(
         BY_HAND,
         text="寫 API 文件",
-        owner=SpeakerId(owner),
+        owner=SpeakerId(owner) if owner else None,
+        owner_text=owner_text,
         due=due,
         status=ActionStatus.OPEN,
         origin=Origin.MODEL,
@@ -481,19 +495,19 @@ def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
 
 
 @pytest.mark.parametrize(
-    ("owner", "still_listed", "shown"),
-    [(None, False, False), (None, True, True), ("s2", False, True)],
-    ids=["it was only a task", "it was a decision too", "the task had an owner"],
+    ("due", "still_listed", "shown"),
+    [(None, False, False), (None, True, True), ("下週三", False, True)],
+    ids=["it was only a task", "it was a decision too", "the task had a date"],
 )
 def test_a_deleted_task_does_not_return_as_a_decision(
-    owner: str | None, still_listed: bool, shown: bool
+    due: str | None, still_listed: bool, shown: bool
 ) -> None:
     deleted = replace(
         BY_HAND,
         text="把伺服器放到新竹",
-        owner=SpeakerId(owner) if owner else None,
+        owner=SpeakerId("s2"),
         owner_text=None,
-        due=None,
+        due=due,
         evidence=(UtteranceId("u3"),),
         origin=Origin.MODEL,
     )
