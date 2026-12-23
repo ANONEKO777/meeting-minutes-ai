@@ -138,6 +138,27 @@ const LANES = {
     await until("it plays from the caption", async () => (await seconds(s)) >= 9);
     await line(s, 0).waitFor({ timeout: 15000 });
   },
+  "record: a scroll that comes together with a new caption is kept": async (s, mock) => {
+    await mock.control({ captionMs: 50 });
+    await s.id("new-recording").click();
+    await s.id("start-recording").click();
+    const list = s.p.locator(".live");
+    await until("captions fill the window", () => list.evaluate((el) => el.scrollHeight > el.clientHeight + 400));
+    // The page has drawn the caption but has not yet moved to it, nor heard of the scroll.
+    const top = await list.evaluate(
+      (el) =>
+        new Promise((done) => {
+          const seen = new MutationObserver(() => {
+            seen.disconnect();
+            el.scrollTop -= 300;
+            done(el.scrollTop);
+          });
+          seen.observe(el, { childList: true, subtree: true });
+        }),
+    );
+    await s.id("to-newest").waitFor();
+    assert.equal(await list.evaluate((el) => el.scrollTop), top);
+  },
   "record: the system says no, and the device fails": async (s, mock) => {
     await mock.control({ microphone: "unsupported", output: "unsupported", app: "unsupported" });
     await s.open("record");

@@ -32,7 +32,14 @@ export function useStickToEnd(ref: RefObject<HTMLElement | null>, content: unkno
   }, [ref]);
   useEffect(() => {
     const el = ref.current;
-    if (el && stuck) el.scrollTop = el.scrollHeight;
+    if (!el || !stuck) return;
+    // The browser reports a scroll one frame late, so the person may have scrolled up already.
+    if (el.scrollTop < last.current - 2 && el.scrollHeight - el.clientHeight - el.scrollTop >= 32) {
+      setStuck(false);
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
+    last.current = el.scrollTop;
   }, [ref, content, stuck]);
   return { stuck, toEnd: useCallback(() => setStuck(true), []) };
 }
