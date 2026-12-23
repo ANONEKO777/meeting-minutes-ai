@@ -34,6 +34,8 @@
 | `transcript.json` | `Transcript` | 後端 `MeetingStore` |
 | `minutes.json` | `Minutes` | 後端 `MeetingStore` |
 
+詞彙表不屬於任何一場會議，放在 `<資料夾>/terms.json`，格式是 `{"schema_version":1,"terms":[...]}`，只由後端的 `TermStore` 讀寫。內容見第 4 節。
+
 所有 JSON 都有 `schema_version`，先寫暫存檔再換名。只加欄位時版本不變：新欄位在 `model.py` 有預設值，舊檔讀進來就是預設值。改掉或拿掉欄位時才加版本，並且要寫轉換。
 
 ## 3. HTTP
@@ -58,11 +60,14 @@
 | `POST /api/meetings/{id}/utterances/{uid}/split` | `{"at","new_id"}` → `Transcript`，把一句切成兩句，見下 | core |
 | `POST /api/meetings/{id}/utterances/{uid}/join` | `{"next_id"}` → `Transcript`，把下一句合併進這一句，見下 | core |
 | `PUT /api/meetings/{id}/minutes` | 整份 `Minutes`，使用者改過的項目 `origin` 是 `user` | core |
+| `PUT /api/meetings/{id}/wording` | `{"lines":[{"id","text","origin"}],"minutes":Minutes｜null}` → `Transcript`，一次改很多句，見下 | core |
 | `GET /api/meetings/{id}/export?format=` | `md`、`docx`、`srt`、`vtt`、`mindmap.md` | core |
 | `GET /api/jobs/{id}/events` | SSE，見下 | core |
 | `POST /api/jobs/{id}/cancel` | | core |
 | `POST /api/live/{meeting id}/start`、`/stop` | 開始或停止即時字幕 | live |
 | `GET /api/live/{meeting id}/events` | SSE，`event: caption`，資料是 `LiveCaption`。同一個 `id` 的新字幕取代舊的；`final` 而且文字是空的，表示那段不是語音，要移除。結束時送 `done`，中斷時送 `failed`，資料是 `{code,message}` | live |
+| `GET /api/terms` | `{"terms":[...]}`，使用者的詞彙表 | core |
+| `PUT /api/terms` | `{"terms":[...]}`，每一項可以是一個詞，也可以是整段貼上的文字 → 整理好的 `{"terms":[...]}` | core |
 | `GET /api/setup` | 硬體、建議的設定檔、每個模型的大小、授權與狀態 | manager |
 | `POST /api/setup/downloads` | `{"ids":[...]}` → `{"job_id"}`，事件格式和工作相同 | manager |
 
@@ -73,6 +78,8 @@
 切開一句話時，`at` 是前半句的字數（Unicode 字元，不是 UTF-16），`new_id` 是頁面替後半句取的 id，同一個 `new_id` 送兩次只會切一次。前半句保留原來的 id，切開的時間依字數比例計算，兩句的 `origin` 都是 `user`，所以重新整理時會保留。指向原句的決議、待辦、重點與問題，改成兩句都指；專有名詞的 `first` 仍指前半句。切開處的空白留在前半句的結尾。前後任一邊沒有字時回傳 `nothing_to_split`，整理進行中時回傳 `meeting_busy`。
 
 合併兩句話時，`next_id` 是要併進來的那一句，必須是同一個音軌的下一句，否則回傳 `not_next_line`；兩句之間可以隔著另一個音軌的話。`next_id` 已經不在時視為合併過，逐字稿不變，所以同一個請求送兩次不會多併一句。合併後保留前一句的 id 和說話者，時間從前一句的開始到後一句的結束，`origin` 是 `user`，所以重新整理時會保留。兩邊都是英文或數字時，中間加一個空格，其他情況直接相連；剛切開的兩句合併後，文字和時間與切開前完全相同。指向後一句的決議、待辦、重點與問題改指前一句，不重複；專有名詞的 `first` 也一樣。整理進行中時回傳 `meeting_busy`。
+
+`PUT /api/meetings/{id}/wording` 用來把聽錯的名稱在整場會議一次改好，也用來復原。逐字稿和會議紀錄一起寫入，其中一句找不到時整批都不改；`minutes` 是 null 時會議紀錄不變。它照收到的 `origin` 寫入，這點和其他修改不同：復原時句子要能變回 `model`，而只改了名稱的會議紀錄仍然是模型寫的，下次整理可以重寫。整理進行中時回傳 `meeting_busy`。
 
 `Minutes.removed` 記住使用者刪掉的決議、待辦、問題和重點，內容和刪除前一模一樣。頁面刪除時把項目移過去，復原或放回時移回來。切開、合併句子和合併說話者時，這裡的來源與負責人一起改。`Minutes.gaps` 是模型沒有讀成功的時間範圍，那裡的內容可能有缺；這件事不寫進章節或摘要。
 
@@ -99,6 +106,12 @@ class MinutesWriter(Protocol):
 
 - 這三個 Protocol 放在 `backend/core/ports.py`，由 core 擁有。
 - 文字一律在辨識之後用 `opencc-purepy` 的 `s2tw` 轉成繁體，只轉字、不換詞。依據是字幕專案的 `docs/ZH-ASR-DECISION.md`。
+- 詞彙表由 `backend/core/terms.py` 的 `tidy` 整理，這是唯一的入口。用換行、逗號、頓號、分號、Tab 或 `|` 分開，每個詞 2 到 40 個字，最多 200 個，保留使用者寫的順序。只有簡繁或大小寫不同的算同一個詞，留在第一次出現的位置，用最後一次的寫法。
+- 詞彙表有兩個用途。`Ports.terms` 是告訴辨識模型的詞：轉成簡體、排序、用逗號相連。`Ports.names` 是使用者的寫法：轉成繁體之後，再把這些詞改回使用者寫的字，所以「于文彬」不會變成「於文彬」。後者對每一種模型都有效。
+- 聲音裡沒有人說話時，Qwen3-ASR 會把詞彙表照唸一遍，清單很長時會漏掉幾個（實測）。所以一段文字開頭是清單上依順序相連的三個詞，而且整段只有清單上的詞時，字幕和逐字稿都把它丟掉（`recited`）。清單只有一兩個詞時無法分辨，會留著。
+- 哪一種模型會用到詞彙表，只由 `backend/engines/settings.py` 的 `uses_terms` 決定，目前 Qwen3-ASR 會、Whisper 不會（`docs/m0/asr.md` 第 7 節）。頁面從 `GET /api/setup` 的 `profile.uses_terms` 得知。
+- 詞彙表改變後，辨識步驟的指紋跟著改變，下一次完整整理會重新辨識。`from_step` 在辨識之後的整理（重新分辨說話者、重新整理會議紀錄）沿用已有的辨識結果。改詞彙表不會自動開始任何整理。
+- 即時字幕在開始時把詞彙表交給 CrispASR（`--context`），到字幕結束前不再改變。
 - `keep` 是上一份紀錄。`origin` 是 `user` 的項目原樣保留。`removed` 也原樣保留，裡面有的項目不再寫出來。
 - 漏掉一個新的正確項目，比讓刪過的項目再出現更糟。所以新項目要和刪掉的那一項指向同一句話，文字相同或模型判斷是「同一件事」，而且數字、負責人和期限都相同，才不寫出來。刪掉的項目如果來源的句子已經不在，只有文字相同才算。
 - 模型寫的決議、待辦、重點都要有 `evidence`，指向真實存在的 `Utterance`。沒有就丟掉。

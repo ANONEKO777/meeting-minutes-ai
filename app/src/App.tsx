@@ -6,6 +6,7 @@ import { clock } from "./logic/format";
 import { type Toast, AppProvider, type View, go, useHash, viewOf } from "./state/app";
 import { type Connection, watchConnection } from "./state/connection";
 import { DOWNLOADS, Jobs } from "./state/jobs";
+import { Names } from "./state/names";
 import { Player } from "./state/player";
 import { Recorder } from "./state/recorder";
 import { Store, useStore } from "./state/store";
@@ -20,14 +21,16 @@ import { SetupScreen } from "./screens/Setup";
 const SETUP_LATER = "minutes.setup.later";
 
 export function App() {
-  const [{ connection, player, jobs, recorder }] = useState(() => ({
+  const [{ connection, player, jobs, recorder, names }] = useState(() => ({
     connection: new Store<Connection>({ kind: "starting", slow: false, problem: null }),
     player: new Player(),
     jobs: new Jobs(),
     recorder: new Recorder(),
+    names: new Names(),
   }));
   const link = useStore(connection);
-  const view = viewOf(useHash());
+  const hash = useHash();
+  const view = viewOf(hash);
   const [toast, setToast] = useState<(Toast & { readonly key: number }) | null>(null);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [tick, setTick] = useState(0);
@@ -39,6 +42,8 @@ export function App() {
   const say = useCallback((t: Toast) => setToast({ ...t, key: ++count.current }), []);
   const fail = useCallback((e: unknown) => say({ text: messageOf(e), tone: "bad" }), [say]);
   const closeToast = useCallback(() => setToast(null), []);
+  // What it offers is about the screen it came from.
+  useEffect(() => setToast((t) => (t?.action ? null : t)), [hash]);
   const readSetup = useCallback(
     async (from: Api) => {
       const s = await from.setup();
@@ -55,10 +60,11 @@ export function App() {
   useEffect(() => {
     if (!api) return;
     recorder.use(api);
+    void names.use(api).catch(fail);
     void readSetup(api).then((s) => {
       if (missing(s).length > 0 && window.localStorage.getItem(SETUP_LATER) === null && viewOf(window.location.hash).kind === "home") go({ kind: "setup" });
     }, fail);
-  }, [api, recorder, readSetup, fail]);
+  }, [api, recorder, names, readSetup, fail]);
 
   useEffect(() => {
     jobs.onEnd = (key) => {
@@ -68,8 +74,8 @@ export function App() {
   }, [jobs, reloadSetup, fail]);
 
   const app = useMemo(
-    () => api && { api, online: link.kind === "ready", player, jobs, recorder, toast: say, fail, setup, reloadSetup, tick },
-    [api, link.kind, player, jobs, recorder, say, fail, setup, reloadSetup, tick],
+    () => api && { api, online: link.kind === "ready", player, jobs, recorder, names, toast: say, fail, setup, reloadSetup, tick },
+    [api, link.kind, player, jobs, recorder, names, say, fail, setup, reloadSetup, tick],
   );
 
   if (!app) return <Starting slow={link.kind === "starting" && link.slow} problem={link.kind === "starting" ? link.problem : null} />;

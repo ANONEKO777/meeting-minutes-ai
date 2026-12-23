@@ -10,6 +10,7 @@ import { useApp } from "../state/app";
 import { usePlayer } from "../state/player";
 import { Button, Dialog, IconButton, type MenuEntry, type TextAction, TextEditor, composing, cx, openMenu } from "../ui/kit";
 import type { Editing } from "./Meeting";
+import { useNames } from "./Names";
 import { Speakers } from "./Speakers";
 
 interface Props {
@@ -43,6 +44,7 @@ interface Joining {
 
 export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery, visible, onShow }: Props) {
   const { api, player, toast } = useApp();
+  const names = useNames();
   const { speakers, utterances: lines } = transcript;
   const list = useRef<HTMLDivElement>(null);
   const current = usePlayer(player, (s) => (s.ms > 0 || s.playing ? lineAt(lines, s.ms) : -1));
@@ -92,7 +94,14 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
     player.play(line.start_ms);
   };
   const setSpeaker = (line: Utterance, speaker_id: SpeakerId) => editing.transcript((t) => editLine(t, line.id, { speaker_id }), () => api.editLine(id, line.id, { speaker_id }));
-  const rename = (speaker: SpeakerId, name: string) => editing.transcript((t) => renameSpeaker(t, speaker, name), () => api.renameSpeaker(id, speaker, name.trim()));
+  const rename = (speaker: SpeakerId, written: string) => {
+    const name = written.trim();
+    editing.transcript((t) => renameSpeaker(t, speaker, name), () => api.renameSpeaker(id, speaker, name));
+    // Who speaks in a meeting is often spoken about in the next one.
+    if (names.told && name.length > 1 && names.list?.includes(name) === false) {
+      toast({ text: `要把「${name}」也加進詞彙表嗎？下次比較不會聽錯。`, tone: "note", action: { label: "加進詞彙表", run: () => names.add(name) } });
+    }
+  };
   const merge = (from: SpeakerId, into: SpeakerId) =>
     editing.transcript(
       (t) => mergeSpeakers(t, from, into),
@@ -253,7 +262,7 @@ export function TranscriptTab({ id, transcript, minutes, editing, query, onQuery
   return (
     <div className="transcript">
       <div className="transcript-main">
-        <SearchBar onShow={onShow} query={query} onQuery={onQuery} hits={hits.length} at={hit} onStep={toHit} />
+        <SearchBar onShow={onShow} query={query} onQuery={onQuery} hits={hits.length} at={hit} onStep={toHit} onCorrect={editing.locked ? null : () => editing.correct(query.trim())} />
         <div className="lines" ref={list} onClick={onClick} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} data-testid="lines" aria-label="逐字稿" role="group">
           {blocks.map((start) => (
             <ol key={start}>
@@ -398,7 +407,16 @@ const Row = memo(function Row({ i, line, name, slot, first, current, active, que
   );
 });
 
-function SearchBar({ onShow, query, onQuery, hits, at, onStep }: { readonly onShow: () => void; readonly query: string; readonly onQuery: (q: string) => void; readonly hits: number; readonly at: number; readonly onStep: (step: number) => void }) {
+function SearchBar({ onShow, query, onQuery, hits, at, onStep, onCorrect }: {
+  readonly onShow: () => void;
+  readonly query: string;
+  readonly onQuery: (q: string) => void;
+  readonly hits: number;
+  readonly at: number;
+  readonly onStep: (step: number) => void;
+  /** Null while nothing can be changed. */
+  readonly onCorrect: (() => void) | null;
+}) {
   const input = useRef<HTMLInputElement>(null);
   // Before the first paint, so the shortcut works from the moment the text is there.
   useLayoutEffect(() => {
@@ -439,6 +457,9 @@ function SearchBar({ onShow, query, onQuery, hits, at, onStep }: { readonly onSh
           <IconButton label="下一個" onClick={() => onStep(1)} disabled={hits === 0}>
             <ChevronDown size={16} />
           </IconButton>
+          <Button look="quiet" disabled={hits === 0 || !onCorrect} onClick={() => onCorrect?.()}>
+            全部更正…
+          </Button>
           <IconButton label="清除搜尋" onClick={() => onQuery("")}>
             <X size={16} />
           </IconButton>

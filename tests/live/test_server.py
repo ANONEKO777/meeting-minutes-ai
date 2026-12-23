@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from backend.core.errors import AppError
-from backend.live.server import TRANSCRIBE_PATH, EngineLost, SpeechServer
+from backend.live.server import TRANSCRIBE_PATH, EngineLost, SpeechServer, crispasr_command
 from tests.live.sounds import speech
 from tests.processes import runs
 
@@ -126,3 +126,10 @@ def test_a_killed_backend_takes_the_program_with_it(tmp_path: Path) -> None:
     while runs(pid):
         assert time.monotonic() < deadline, "the speech program outlived the backend"
         time.sleep(0.05)
+
+
+def test_the_program_is_told_the_names_at_the_start() -> None:
+    program, model = Path("crispasr"), Path("m.gguf")
+    command = crispasr_command(program, model, terms=("钟小明", "Jira"))
+    assert command[command.index("--context") + 1] == "钟小明,Jira"
+    assert "--context" not in crispasr_command(program, model)

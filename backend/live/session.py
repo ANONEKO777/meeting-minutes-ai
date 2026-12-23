@@ -18,8 +18,9 @@ from typing import Protocol
 
 from backend.core.errors import AppError
 from backend.core.model import LiveCaption, MeetingId, Track
+from backend.core.terms import recited
 from backend.core.vad import SpeechScore
-from backend.core.zh_script import traditional
+from backend.core.zh_script import as_written, traditional
 from backend.live.audio import Samples
 from backend.live.segmenter import Segmenter, Stretch
 from backend.live.server import EngineLost
@@ -53,6 +54,10 @@ class Ears:
     engine: SpeechEngine
     new_score: Callable[[], SpeechScore]
     """Makes the speech score of one track, which has a memory of its own."""
+    names: tuple[str, ...] = ()
+    """Names to spell the way they are written here."""
+    terms: tuple[str, ...] = ()
+    """What the program was told to listen for."""
 
 
 class _Waiting:
@@ -97,6 +102,8 @@ class LiveSession:
         self.key = secrets.token_hex(4)
         self.error: AppError | None = None
         self._engine = ears.engine
+        self._names = ears.names
+        self._terms = ears.terms
         self._recorded = TracksTail(folder, newest_ms=CATCH_UP_MS)
         self._cutters = {
             track: Segmenter(ears.new_score(), start_ms=self._recorded.start_ms)
@@ -195,7 +202,8 @@ class LiveSession:
         return more
 
     def _caption(self, track: Track, stretch: Stretch) -> None:
-        text = traditional([self._recognize(stretch.samples)])[0]
+        heard = traditional([self._recognize(stretch.samples)])
+        text = "" if recited(heard, self._terms)[0] else as_written(heard, self._names)[0]
         name = f"{track}-{stretch.start_ms}"
         # An empty final takes back a partial that turned out to be nothing.
         if text or (stretch.final and name in self._newest):

@@ -13,12 +13,14 @@ from backend.core import vad
 from backend.core.errors import AppError
 from backend.core.model import AsrSegment, Span, Step, Track
 from backend.core.ports import Cancelled
+from backend.core.terms import recited
 from backend.engines import paths
 from backend.engines.chunks import grouped
 from backend.engines.crispasr import CrispAsr
 from backend.engines.program import Desk, Heard, SpeechProgram
 from backend.engines.settings import CrispAsrFiles, EngineSettings, build_ports
 from backend.engines.whispercpp import WhisperCpp
+from tests.core.fake_engine import NAMES
 from tests.core.support import wait_for, write_wav
 
 
@@ -141,6 +143,16 @@ def test_a_piece_in_which_the_model_repeats_itself_is_heard_again_in_halves(
     made, _ = run(FakeCrispAsr(says), wav, [Span(0, 9000), Span(10_000, 20_000)])
     assert [segment.text for segment in made] == expected
     assert (made[0].start_ms, made[-1].end_ms) == (0, 20_000)
+
+
+def test_names_read_back_on_a_short_noise_are_still_known_after_it_is_heard_again(
+    tmp_path: Path,
+) -> None:
+    wav = write_wav(tmp_path / "a.wav", 9000)
+    made, _ = run(FakeCrispAsr("recites"), wav, [Span(0, 3000)])
+    texts = [segment.text for segment in made]
+    assert len(texts) == 2
+    assert recited(texts, NAMES) == [True, True]
 
 
 def test_nearby_speech_is_heard_together_and_long_pauses_are_left_out() -> None:

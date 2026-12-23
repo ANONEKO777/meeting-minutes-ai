@@ -41,6 +41,8 @@ from backend.core.model import (
 )
 from backend.core.ports import Cancelled, Diarizer, MinutesWriter, Recognizer
 from backend.core.store import MeetingStore
+from backend.core.terms import recited
+from backend.core.zh_script import as_written
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -79,6 +81,9 @@ class Ports:
     """For each of VAD, ASR, DIARIZE and MINUTES, a text that changes when the model or a setting
     of it does, so that the step is run again."""
     terms: Sequence[str] = ()
+    """What the recogniser is told to listen for."""
+    names: Sequence[str] = ()
+    """Names to spell the way they are written here, whether the recogniser was told or not."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,8 +128,17 @@ class _Cache:
             return None
         return self.latest(step, shape)
 
-    def save(self, step: Step, fingerprint: str, result: object) -> None:
-        entry = {"schema_version": SCHEMA_VERSION, "fingerprint": fingerprint, "result": result}
+    def terms(self) -> tuple[str, ...]:
+        """What the recogniser was told when it made the result that is kept."""
+        return tuple(self._entry(Step.ASR).get("terms", ()))
+
+    def save(self, step: Step, fingerprint: str, result: object, **more: object) -> None:
+        entry = {
+            "schema_version": SCHEMA_VERSION,
+            "fingerprint": fingerprint,
+            "result": result,
+            **more,
+        }
         write_file(self.folder / f"{step}.json", TypeAdapter(object).dump_json(entry))
 
     def expire(self, first: Step) -> None:
@@ -141,21 +155,30 @@ class _Run:
         ports: Ports,
         report: Callable[[Step, float], None],
         cancel: threading.Event,
+        from_step: Step | None = None,
     ) -> None:
         self.store, self.meeting, self.ports = store, meeting, ports
+        self.after_recognition = from_step in _STEPS[_STEPS.index(Step.ASR) + 1 :]
         self.report, self.cancel = report, cancel
         self.folder = store.folder(meeting.id)
         self.cache = _Cache(self.folder / "cache")
         self.wav = self.folder / "audio.wav"
 
-    def step(self, step: Step, fingerprint: str, shape: type[T], make: Callable[[], T]) -> T:
+    def step(
+        self,
+        step: Step,
+        fingerprint: str,
+        shape: type[T],
+        make: Callable[[], T],
+        **more: object,
+    ) -> T:
         if self.cancel.is_set():
             raise Cancelled
         kept = self.cache.load(step, fingerprint, shape)
         if kept is None:
             self.report(step, 0.0)
             kept = make()
-            self.cache.save(step, fingerprint, kept)
+            self.cache.save(step, fingerprint, kept, **more)
         self.report(step, 1.0)
         return kept
 
@@ -175,12 +198,7 @@ class _Run:
             )
             if not any(spans.values()):
                 raise AppError("no_speech", "這段錄音裡沒有偵測到說話聲。")
-            segments = self.step(
-                Step.ASR,
-                _digest(heard_from, spans, self.ports.keys[Step.ASR], self.ports.terms),
-                list[AsrSegment],
-                lambda: self.recognize(sound, spans),
-            )
+            segments = self.segments(sound, spans, heard_from)
             turns = self.turns(sound, spans, made_from)
         finally:
             self.drop_track_wavs()
@@ -261,6 +279,31 @@ class _Run:
                 wav, played=played, progress=progress, cancel=self.cancel
             )
         return found
+
+    def segments(
+        self, sound: _Audio, spans: Mapping[Track, Sequence[Span]], heard_from: str
+    ) -> list[AsrSegment]:
+        def fingerprint(terms: Sequence[str]) -> str:
+            return _digest(heard_from, spans, self.ports.keys[Step.ASR], terms)
+
+        terms = self.ports.terms
+        if self.after_recognition:
+            # Who asks for new minutes did not ask to hear the meeting again with a longer list.
+            told = self.cache.terms()
+            if self.cache.load(Step.ASR, fingerprint(told), list[AsrSegment]) is not None:
+                terms = told
+        heard = self.step(
+            Step.ASR,
+            fingerprint(terms),
+            list[AsrSegment],
+            lambda: self.recognize(sound, spans),
+            terms=terms,
+        )
+        # Outside the step, so that a new spelling or rule needs no new recognition.
+        read_back = recited([segment.text for segment in heard], terms)
+        heard = [segment for segment, echo in zip(heard, read_back, strict=True) if not echo]
+        spelled = as_written([segment.text for segment in heard], self.ports.names)
+        return [replace(s, text=text) for s, text in zip(heard, spelled, strict=True)]
 
     def recognize(self, sound: _Audio, spans: Mapping[Track, Sequence[Span]]) -> list[AsrSegment]:
         speech = {t: sum(s.end_ms - s.start_ms for s in found) for t, found in spans.items()}
@@ -384,7 +427,7 @@ def start(
             earlier = sum(_SHARE[s] for s in _STEPS[: _STEPS.index(step)])
             job.progress(step, fraction, earlier + _SHARE[step] * fraction)
 
-        run = _Run(store, store.meeting(meeting_id), ports, report, job.cancel)
+        run = _Run(store, store.meeting(meeting_id), ports, report, job.cancel, from_step)
         if from_step is not None:
             run.cache.expire(from_step)
         skipped = tuple(run.go())

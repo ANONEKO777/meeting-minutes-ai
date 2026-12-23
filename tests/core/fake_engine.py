@@ -8,6 +8,8 @@ import time
 import wave
 from pathlib import Path
 
+NAMES = ("C++", "Grafana", "Kubernetes", "PostgreSQL", "云杉模组", "台积电", "钟雅筑", "青鸟计划")
+
 
 def text_of(mode: str, ms: int) -> str:
     match mode:
@@ -17,6 +19,8 @@ def text_of(mode: str, ms: int) -> str:
             return "先用試試"
         case "loops":
             return "對" * 500 if ms > 15_000 else "對"
+        case "recites":
+            return "，".join(NAMES if ms > 2500 else NAMES[-4:-1]) + "，" + NAMES[-1][:2]
         case "always-loops":
             return "對" * 500
         case _:
@@ -25,7 +29,7 @@ def text_of(mode: str, ms: int) -> str:
 
 def align(mode: str, args: list[str]) -> int:
     """Each line of text starts where its piece does, four seconds after the one before."""
-    if mode in ("no-times", "loops", "always-loops"):
+    if mode in ("no-times", "loops", "always-loops", "recites"):
         return 10
     said = Path(args[args.index("--text-file") + 1]).read_text("utf-8")
     words: list[dict[str, object]] = []

@@ -47,6 +47,11 @@ const remove = async (s, id) => {
   await s.id(`item-${id}`).getByRole("button", { name: "刪除" }).click();
   await s.id(`item-${id}`).waitFor({ state: "detached" });
 };
+/** The menu beside a name in the minutes. */
+const termMenu = async (s, name) => {
+  await tab(s, "會議紀錄");
+  await s.p.getByRole("button", { name: `「${name}」的動作` }).click();
+};
 const playing = (s) => s.p.getByRole("button", { name: "暫停（空白鍵）" }).waitFor();
 
 const LANES = {
@@ -510,7 +515,7 @@ const LANES = {
     await s.button("復原").click();
     await until("the decision is back", async () => (await saved()).decisions.length === 3);
 
-    await s.p.getByRole("complementary", { name: "專有名詞" }).getByRole("button", { name: /API/ }).click();
+    await s.p.getByRole("complementary", { name: "專有名詞" }).getByRole("button", { name: /^API/ }).click();
     await until("the term is searched", async () => (await s.id("search").inputValue()) === "API");
   },
   "minutes: what was deleted stays away after another run, and can be put back": async (s, mock) => {
@@ -595,6 +600,112 @@ const LANES = {
     await s.id("item-a3").getByRole("button", { name: /聽原話/ }).click();
     await playing(s);
     await until("it plays that place", async () => Math.abs((await seconds(s)) - 0.76 * 45 * 60) < 6);
+  },
+  "names: paste a list in the settings, and one that does not fit": async (s, mock) => {
+    await s.open("settings");
+    const box = s.id("names");
+    await until("the kept list shows", async () => (await box.inputValue()) === "雅婷\n柏翰");
+    await box.fill("陳柏翰、林郁婷, Jira\r\nGrafana\n\n陳柏翰");
+    await s.p.getByText("還沒儲存").waitFor();
+    await s.id("save-names").click();
+    await s.p.getByText("已儲存 4 個詞").waitFor();
+    assert.equal(await box.inputValue(), "陳柏翰\n林郁婷\nJira\nGrafana");
+    await box.fill("陳柏翰\n林");
+    await s.p.getByRole("heading", { name: "詞彙表" }).click();
+    await s.p.getByRole("alert").getByText("「林」只有一個字").waitFor();
+    assert.equal(await box.inputValue(), "陳柏翰\n林", "what was typed is still there");
+    assert.equal(await s.id("names-state").textContent(), "還沒儲存");
+    assert.deepEqual(await mock.terms(), ["陳柏翰", "林郁婷", "Jira", "Grafana"]);
+    await s.p.reload();
+    await until("the kept list is back", async () => (await box.inputValue()).endsWith("Grafana"));
+    assert.equal(await s.p.getByText("不會參考詞彙表").count(), 0);
+    await mock.control({ usesTerms: false });
+    await s.p.reload();
+    await s.p.getByText("（Whisper）不會參考詞彙表").waitFor();
+  },
+  "names: add one from the minutes, which starts nothing": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await termMenu(s, "Kubernetes");
+    await s.p.getByRole("menuitem", { name: "加進詞彙表" }).click();
+    await s.p.getByText("已把「Kubernetes」加進詞彙表。下一次錄音").waitFor();
+    assert.deepEqual(await mock.terms(), ["雅婷", "柏翰", "Kubernetes"]);
+    await termMenu(s, "Kubernetes");
+    assert.equal(await s.p.getByRole("menuitem", { name: "已經在詞彙表裡" }).isDisabled(), true);
+    assert.equal((await mock.record("m-week")).job, null);
+  },
+  "names: correct a misheard one everywhere, and undo": async (s, mock) => {
+    await s.open("meeting/m-week");
+    const saved = () => mock.record("m-week");
+    const before = await saved();
+    const wrong = before.transcript.utterances.filter((u) => u.text.includes("冠羽")).length;
+    assert.ok(wrong > 3);
+    await termMenu(s, "冠羽");
+    await s.p.getByRole("menuitem", { name: "更正聽錯的字…" }).click();
+    assert.equal(await s.id("correct-all").isDisabled(), true);
+    await s.id("right-name").fill("冠宇");
+    await until("the count shows", async () => (await s.id("correct-count").textContent()) === `會改逐字稿 ${wrong} 句、會議紀錄 1 處。`);
+    assert.equal(await s.p.locator(".changes ins").first().textContent(), "冠宇");
+    await s.p.keyboard.press("Enter");
+    await s.p.getByText("已把「冠羽」都改成「冠宇」，也加進詞彙表").waitFor();
+    await until("it is right everywhere", async () => {
+      const { transcript, minutes, job } = await saved();
+      return !JSON.stringify([transcript, minutes]).includes("冠羽") && minutes.summary.includes("冠宇") && minutes.terms.some((t) => t.text === "冠宇") && job === null;
+    });
+    assert.deepEqual(await mock.terms(), ["雅婷", "柏翰", "冠宇"]);
+    await s.p.locator(".summary", { hasText: "冠宇" }).waitFor();
+    await s.id("item-a1").getByLabel("狀態").selectOption("done");
+    await s.button("復原").click();
+    await until("the name is as it was, and the later change stays", async () => {
+      const { transcript, minutes } = await saved();
+      const [a1, ...rest] = minutes.action_items;
+      return JSON.stringify({ transcript, minutes: { ...minutes, action_items: [{ ...a1, status: "open", origin: "model" }, ...rest] } }) === JSON.stringify({ transcript: before.transcript, minutes: before.minutes }) && a1.status === "done";
+    });
+    await until("the list is as it was", async () => (await mock.terms()).join() === "雅婷,柏翰");
+  },
+  "names: correct what a search found, and a name that does not fit the list": async (s, mock) => {
+    await s.open("meeting/m-week");
+    await s.id("search").fill("冠羽");
+    await s.button("全部更正…").click();
+    await s.id("right-name").fill("宇");
+    await s.id("correct-all").click();
+    await s.p.getByRole("alert").getByText("只有一個字").waitFor();
+    assert.ok(JSON.stringify((await mock.record("m-week")).transcript).includes("冠羽"), "nothing changed yet");
+    await s.id("right-name").fill("冠宇");
+    await s.p.getByRole("checkbox", { name: /加進詞彙表/ }).uncheck();
+    await s.id("correct-all").click();
+    await until("the search shows the right name", async () => (await s.id("search").inputValue()) === "冠宇" && /^1 \/ \d+$/.test(await s.id("hits").textContent()));
+    assert.deepEqual(await mock.terms(), ["雅婷", "柏翰"]);
+    await s.p.getByRole("button", { name: "回到會議清單" }).click();
+    await s.id("meetings").waitFor();
+    assert.equal(await s.button("復原").count(), 0, "the undo goes away with its meeting");
+  },
+  "names: a speaker's name is offered to the list, where the model uses it": async (s, mock) => {
+    const name = async (text) => {
+      await s.id("speaker-s6").getByRole("button", { name: /說話者名稱/ }).click();
+      await s.p.getByRole("textbox", { name: "說話者名稱" }).fill(text);
+      await s.p.keyboard.press("Enter");
+      await s.id("speaker-s6").getByText(text).waitFor();
+    };
+    await s.open("meeting/m-week");
+    await name("志明");
+    await s.button("加進詞彙表").click();
+    await until("it is on the list", async () => (await mock.terms()).includes("志明"));
+    await mock.control({ usesTerms: false });
+    await s.open("meeting/m-week");
+    await name("志玲");
+    assert.equal(await s.button("加進詞彙表").count(), 0);
+  },
+  "names: an old meeting is heard again only when a person asks": async (s, mock) => {
+    await mock.control({ stepMs: 100 });
+    await s.open("meeting/m-week");
+    await s.id("more").click();
+    await s.p.getByRole("menuitem", { name: "用詞彙表重新辨識…" }).click();
+    await runAgain(s, () => s.id("confirm-listen").click());
+    await mock.control({ usesTerms: false });
+    await s.open("meeting/m-week");
+    await s.id("more").click();
+    await s.p.getByRole("menuitem", { name: "重新整理會議紀錄" }).waitFor();
+    assert.equal(await s.p.getByRole("menuitem", { name: /詞彙表/ }).count(), 0);
   },
   "mind map: jump, points, SVG and PNG": async (s, mock) => {
     await s.open("meeting/m-week");

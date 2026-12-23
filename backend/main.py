@@ -21,7 +21,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import APIRouter, FastAPI
 
-from backend.api import errors, jobs, live, meetings, setup
+from backend.api import errors, jobs, live, meetings, setup, terms
 from backend.api.auth import Guard, GuardConfig, app_origins, local_hosts, new_token
 from backend.api.services import Services
 from backend.core import parent_watch
@@ -32,6 +32,7 @@ from backend.core.jobs import JobBook
 from backend.core.pipeline import Ports
 from backend.core.process_guard import stop_children_on_signals
 from backend.core.store import MeetingStore
+from backend.core.terms import TermStore
 from backend.engines.installed import caption_files, installed_ports
 from backend.engines.paths import clear_abandoned_work
 from backend.live.service import LiveCaptions, installed_ears
@@ -69,12 +70,19 @@ def _named_folder(env: str) -> Path | None:
 
 def make_services(user_data: Path, *, ports: Callable[[], Ports] | None = None) -> Services:
     folders = Folders(user_data, _named_folder(SHARED_DATA_ENV), _named_folder(BUNDLE_ENV))
+    names = TermStore(user_data / "terms.json")
+
+    def installed() -> Ports:
+        return installed_ports(
+            lambda role: resolve(role, folders), user_data / "logs", names.read()
+        )
+
     return Services(
         folders=folders,
         store=MeetingStore(user_data / "meetings"),
+        terms=names,
         jobs=JobBook(),
-        ports=ports
-        or (lambda: installed_ports(lambda role: resolve(role, folders), user_data / "logs")),
+        ports=ports or installed,
     )
 
 
@@ -90,7 +98,9 @@ def other_parts(services: Services) -> list[Part]:
     """Where live captions and the setup page are connected."""
     captions = LiveCaptions(
         services.store.folder,
-        lambda: installed_ears(caption_files(lambda role: resolve(role, services.folders))),
+        lambda: installed_ears(
+            caption_files(lambda role: resolve(role, services.folders), services.terms.read())
+        ),
         services.jobs.model_gate,
     )
     return [
@@ -126,7 +136,8 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     errors.install(app)
-    for router in (meetings.router(services), jobs.router(services), *(p.router for p in parts)):
+    own = (meetings.router(services), jobs.router(services), terms.router(services.terms))
+    for router in (*own, *(p.router for p in parts)):
         app.include_router(router)
 
     @app.get("/api/health")

@@ -10,6 +10,7 @@ from backend.core.errors import AppError
 from backend.core.model import Step
 from backend.core.pipeline import Ports
 from backend.core.ports import Diarizer, MinutesWriter
+from backend.core.terms import for_recogniser
 from backend.core.vad import SETTINGS_KEY, SileroVad
 from backend.engines.crispasr import CrispAsr
 from backend.engines.diarizer import NoDiarizer
@@ -36,7 +37,15 @@ class EngineSettings:
     whispercpp: WhisperCppFiles | None = None
     """Used when `crispasr` is None."""
     cpu: bool = False
-    terms: tuple[str, ...] = ()
+    names: tuple[str, ...] = ()
+    """The person's list of names, as the person writes them."""
+
+
+def uses_terms(engine: str | None) -> bool:
+    """Whether a model made for `engine` is told the names. This is the one place that says so.
+    Whisper is not: on Windows its program receives them garbled, and in meetings they made the
+    rest of the text worse (`docs/m0/asr.md` section 7)."""
+    return engine == "crispasr"
 
 
 def build_ports(
@@ -61,6 +70,7 @@ def build_ports(
         raise AppError(
             "model_missing", f"找不到模型檔案「{missing.name}」，請到設定重新下載。", status=409
         )
+    told = uses_terms("crispasr" if settings.crispasr else "whispercpp")
     voices, voices_key = diarizer or (NoDiarizer(), "none")
     writer, writer_key = minutes or (None, "none")
     return Ports(
@@ -74,5 +84,6 @@ def build_ports(
             Step.DIARIZE: voices_key,
             Step.MINUTES: writer_key,
         },
-        terms=settings.terms,
+        terms=for_recogniser(settings.names) if told else (),
+        names=settings.names,
     )
