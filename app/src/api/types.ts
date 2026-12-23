@@ -115,6 +115,7 @@ export interface Removed {
   readonly decisions: readonly Note[];
   readonly action_items: readonly ActionItem[];
   readonly open_questions: readonly Note[];
+  readonly proposals: readonly Note[];
 }
 
 export interface Span {
@@ -133,6 +134,8 @@ export interface Minutes {
   readonly removed: Removed;
   /** The stretches the model could not read, at least in part, so something may be missing. */
   readonly gaps: readonly Span[];
+  /** What somebody suggested and the model did not see settled. Many of these were agreed on after all. */
+  readonly proposals: readonly Note[];
 }
 
 export interface MeetingDetail {
@@ -199,8 +202,9 @@ export const readMinutes = object<Minutes>({
   action_items: readActionItems,
   open_questions: readNotes,
   terms: list(object<Term>({ text, kind: text, count: number, first: readUtteranceId })),
-  removed: object<Removed>({ points: readNotes, decisions: readNotes, action_items: readActionItems, open_questions: readNotes }),
+  removed: object<Removed>({ points: readNotes, decisions: readNotes, action_items: readActionItems, open_questions: readNotes, proposals: readNotes }),
   gaps: list(object<Span>({ start_ms: number, end_ms: number })),
+  proposals: readNotes,
 });
 
 export const readDetail = object<MeetingDetail>({

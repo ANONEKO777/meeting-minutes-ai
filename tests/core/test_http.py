@@ -51,22 +51,31 @@ def test_a_shape_with_a_missing_or_wrong_field_is_refused(shape: Any, name: str)
     for field in good:
         without = {k: v for k, v in good.items() if k != field}
         bad = [good | {field: 1 if field == "removed" else {"no": 1}}]
-        if field not in ("removed", "gaps"):
+        if field not in ("removed", "gaps", "proposals"):
             bad.append(without)
         for each in bad:
             with pytest.raises(ValueError):
                 codec.parse(shape, json.dumps(each).encode())
 
 
-def test_minutes_from_before_deletions_and_gaps_were_kept_still_open(tmp_path: Path) -> None:
+def test_minutes_from_before_the_later_fields_still_open(tmp_path: Path) -> None:
     with running(tmp_path / "data", FakeEngines()) as api:
         meeting = put_sample(api, tmp_path)
-        old = {k: v for k, v in SAMPLE["minutes"].items() if k not in ("removed", "gaps")}
+        later = ("removed", "gaps", "proposals")
+        old = {k: v for k, v in SAMPLE["minutes"].items() if k not in later}
         file = api.root / "meetings" / meeting / "minutes.json"
         file.write_text(json.dumps({"schema_version": 1} | old), "utf-8")
-        lists = ("points", "decisions", "action_items", "open_questions")
+        lists = ("points", "decisions", "action_items", "open_questions", "proposals")
         nothing: dict[str, list[Any]] = {name: [] for name in lists}
-        assert api.detail(meeting)["minutes"] == {**old, "removed": nothing, "gaps": []}
+        assert api.detail(meeting)["minutes"] == {**SAMPLE["minutes"], **old} | {
+            "removed": nothing,
+            "gaps": [],
+            "proposals": [],
+        }
+        # Deletions were kept before there were proposals.
+        del nothing["proposals"]
+        file.write_text(json.dumps({"schema_version": 1} | old | {"removed": nothing}), "utf-8")
+        assert api.detail(meeting)["minutes"]["removed"]["proposals"] == []
 
 
 def test_every_request_needs_the_token(tmp_path: Path) -> None:
@@ -257,6 +266,22 @@ def test_the_minutes_as_markdown_and_word_hold_the_same_things(tmp_path: Path) -
             assert "API 文件下週三交給測試組 [00:00:00]" in text
             assert "下週三，未完成） [00:00:00] [00:00:06]" in text
             assert "伺服器預算已經確定" not in text
+
+
+def test_the_files_say_that_nobody_was_seen_to_decide_a_proposal(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = put_sample(api, tmp_path)
+        document = Document(io.BytesIO(export(api, meeting, "docx").content))
+        word = "\n".join(p.text for p in document.paragraphs)
+        plain = export(api, meeting, "md").content.decode().replace("\\", "")
+        for text in (word, plain):
+            before, _, section = text.partition("有人提議，沒看到決定")
+            assert "伺服器先租三個月" not in before
+            assert "這些不是決議，也不是待辦" in section
+            assert "伺服器先租三個月 [00:00:13]" in section
+        assert "先租三個月" not in export(api, meeting, "mindmap.md").content.decode()
+        api.call("PUT", f"/meetings/{meeting}/minutes", SAMPLE["minutes"] | {"proposals": []})
+        assert "有人提議" not in export(api, meeting, "md").content.decode()
 
 
 def test_minutes_with_nothing_missing_do_not_speak_of_gaps(tmp_path: Path) -> None:

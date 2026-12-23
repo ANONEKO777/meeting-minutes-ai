@@ -88,9 +88,16 @@ const withEvidence = (m: Minutes, change: (evidence: readonly UtteranceId[]) => 
     ...m,
     decisions: cite(m.decisions),
     open_questions: cite(m.open_questions),
+    proposals: cite(m.proposals),
     action_items: cite(m.action_items),
     chapters: m.chapters.map((c) => ({ ...c, points: cite(c.points) })),
-    removed: { points: cite(m.removed.points), decisions: cite(m.removed.decisions), action_items: cite(m.removed.action_items), open_questions: cite(m.removed.open_questions) },
+    removed: {
+      points: cite(m.removed.points),
+      decisions: cite(m.removed.decisions),
+      action_items: cite(m.removed.action_items),
+      open_questions: cite(m.removed.open_questions),
+      proposals: cite(m.removed.proposals),
+    },
   };
 };
 
@@ -105,7 +112,7 @@ export function citeKeptLine(m: Minutes, gone: UtteranceId, kept: UtteranceId): 
 
 export type NoteList = "decisions" | "open_questions";
 
-/** Changes the text of a decision, an open question, a point or an action item, whichever has `id`. */
+/** Changes the text of the item that has `id`, in whichever list it is. */
 export function editItem(m: Minutes, id: ItemId, change: { readonly text: string }): Minutes {
   const edit = <T extends Note>(notes: readonly T[]): readonly T[] =>
     notes.some((n) => n.id === id) ? notes.map((n) => (n.id === id ? { ...n, ...change, origin: "user" } : n)) : notes;
@@ -113,6 +120,7 @@ export function editItem(m: Minutes, id: ItemId, change: { readonly text: string
     ...m,
     decisions: edit(m.decisions),
     open_questions: edit(m.open_questions),
+    proposals: edit(m.proposals),
     action_items: edit(m.action_items),
     chapters: m.chapters.map((c) => ({ ...c, points: edit(c.points) })),
   };
@@ -131,6 +139,7 @@ export function removeItem(m: Minutes, id: ItemId): Minutes {
     ...m,
     decisions: m.decisions.filter(keep),
     open_questions: m.open_questions.filter(keep),
+    proposals: m.proposals.filter(keep),
     action_items: m.action_items.filter(keep),
     chapters: m.chapters.map((c) => ({ ...c, points: c.points.filter(keep) })),
     removed: {
@@ -138,21 +147,28 @@ export function removeItem(m: Minutes, id: ItemId): Minutes {
       decisions: [...m.removed.decisions, ...m.decisions.filter(gone)],
       action_items: [...m.removed.action_items, ...m.action_items.filter(gone)],
       open_questions: [...m.removed.open_questions, ...m.open_questions.filter(gone)],
+      proposals: [...m.removed.proposals, ...m.proposals.filter(gone)],
     },
   };
 }
 
-/** Puts a deleted item back, before the first one that was said later. A point needs a chapter to go to. */
-export function restoreItem(m: Minutes, id: ItemId, t: Transcript): Minutes {
+/** Tells when a note was said, and puts one into a list before the first that was said later. */
+function byTime(t: Transcript) {
   const starts = new Map(t.utterances.map((u) => [u.id, u.start_ms]));
   const said = (n: Note) => Math.min(...n.evidence.map((e) => starts.get(e) ?? Infinity));
-  const keep = (n: Note) => n.id !== id;
-  const back = <T extends Note>(notes: readonly T[], removed: readonly T[]): readonly T[] => {
-    const item = removed.find((n) => n.id === id);
+  const insert = <T extends Note>(notes: readonly T[], item: T | undefined): readonly T[] => {
     if (!item) return notes;
     const later = notes.findIndex((n) => said(n) > said(item));
     return notes.toSpliced(later < 0 ? notes.length : later, 0, item);
   };
+  return { said, insert };
+}
+
+/** Puts a deleted item back. A point needs a chapter to go to. */
+export function restoreItem(m: Minutes, id: ItemId, t: Transcript): Minutes {
+  const { said, insert } = byTime(t);
+  const keep = (n: Note) => n.id !== id;
+  const back = <T extends Note>(notes: readonly T[], removed: readonly T[]) => insert(notes, removed.find((n) => n.id === id));
   const { removed } = m;
   const point = removed.points.find((n) => n.id === id);
   if (point && m.chapters.length === 0) return m;
@@ -161,6 +177,7 @@ export function restoreItem(m: Minutes, id: ItemId, t: Transcript): Minutes {
     ...m,
     decisions: back(m.decisions, removed.decisions),
     open_questions: back(m.open_questions, removed.open_questions),
+    proposals: back(m.proposals, removed.proposals),
     action_items: back(m.action_items, removed.action_items),
     chapters: m.chapters.map((c, i) => (i === chapter ? { ...c, points: back(c.points, removed.points) } : c)),
     removed: {
@@ -168,8 +185,35 @@ export function restoreItem(m: Minutes, id: ItemId, t: Transcript): Minutes {
       decisions: removed.decisions.filter(keep),
       action_items: removed.action_items.filter(keep),
       open_questions: removed.open_questions.filter(keep),
+      proposals: removed.proposals.filter(keep),
     },
   };
+}
+
+export type Settled = "decisions" | "action_items";
+
+const asTask = (note: Note): ActionItem => ({ ...note, owner: null, owner_text: null, due: null, status: "open" });
+
+/** Makes a proposal, a decision or an action item one of the `to` list. It is the person's then, and keeps its id and where it was said. */
+export function turnItem(m: Minutes, id: ItemId, to: Settled, t: Transcript): Minutes {
+  const keep = (n: Note) => n.id !== id;
+  const item = [...m.proposals, ...m.decisions, ...m.action_items].find((n) => n.id === id);
+  if (!item || m[to].some((n) => n.id === id)) return m;
+  const { insert } = byTime(t);
+  const note: Note = { id, text: item.text, evidence: item.evidence, origin: "user" };
+  return {
+    ...m,
+    proposals: m.proposals.filter(keep),
+    decisions: insert(m.decisions.filter(keep), to === "decisions" ? note : undefined),
+    action_items: insert(m.action_items.filter(keep), to === "action_items" ? asTask(note) : undefined),
+  };
+}
+
+/** Takes that back: the item is where it was in `before` and as it was. Whatever else was changed since then stays. */
+export function turnBack(m: Minutes, id: ItemId, before: Minutes, t: Transcript): Minutes {
+  const { insert } = byTime(t);
+  const was = <T extends Note>(now: readonly T[], then: readonly T[]) => insert(now.filter((n) => n.id !== id), then.find((n) => n.id === id));
+  return { ...m, proposals: was(m.proposals, before.proposals), decisions: was(m.decisions, before.decisions), action_items: was(m.action_items, before.action_items) };
 }
 
 export type NewItem = { readonly id: ItemId; readonly text: string; readonly evidence: readonly UtteranceId[] };
@@ -179,7 +223,7 @@ export function addItem(m: Minutes, place: Place, item: NewItem): Minutes {
   const note: Note = { ...item, origin: "user" };
   if ("chapter" in place) return { ...m, chapters: m.chapters.map((c) => (c.id === place.chapter ? { ...c, points: [...c.points, note] } : c)) };
   if (place.list === "action_items") {
-    return { ...m, action_items: [...m.action_items, { ...note, owner: null, owner_text: null, due: null, status: "open" }] };
+    return { ...m, action_items: [...m.action_items, asTask(note)] };
   }
   return { ...m, [place.list]: [...m[place.list], note] };
 }

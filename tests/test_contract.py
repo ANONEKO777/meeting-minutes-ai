@@ -25,6 +25,7 @@ def test_the_sample_has_the_fields_of_the_model() -> None:
         *[(row, model.Utterance) for row in sample["transcript"]["utterances"]],
         *[(row, model.Chapter) for row in minutes["chapters"]],
         *[(row, model.Note) for row in minutes["decisions"] + minutes["open_questions"]],
+        *[(row, model.Note) for row in minutes["proposals"]],
         *[(row, model.ActionItem) for row in minutes["action_items"]],
         *[(row, model.Term) for row in minutes["terms"]],
         (minutes["removed"], model.Removed),

@@ -143,8 +143,8 @@ class Transcript:
 
 @dataclass(frozen=True, slots=True)
 class Note:
-    """A discussion point, a decision or an open question. `evidence` is never empty when the
-    model wrote it: an item the model cannot point at the transcript for is dropped."""
+    """A discussion point, a decision, an open question or a proposal. `evidence` is never empty
+    when the model wrote it: an item the model cannot point at the transcript for is dropped."""
 
     id: ItemId
     text: str
@@ -191,6 +191,7 @@ class Removed:
     decisions: tuple[Note, ...] = ()
     action_items: tuple[ActionItem, ...] = ()
     open_questions: tuple[Note, ...] = ()
+    proposals: tuple[Note, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +208,9 @@ class Minutes:
     removed: Removed = Removed()
     gaps: tuple[Span, ...] = ()
     """The stretches the model could not read, at least in part, so something may be missing."""
+    proposals: tuple[Note, ...] = ()
+    """What somebody suggested and the model did not see settled. Many of these were agreed on after
+    all, so a person can turn one into a decision or an action item."""
 
 
 @dataclass(frozen=True, slots=True)
