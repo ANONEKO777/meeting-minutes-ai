@@ -7,6 +7,19 @@ const [which, only = ""] = process.argv.slice(2);
 const names = which ? [which] : Object.keys(BROWSERS);
 
 const line = (s, i) => s.p.locator(`[data-line='${i}']`);
+/** Opens a line for writing. A part of the list that was never drawn has guessed heights, so what is scrolled to moves once more. A person is slower than that, and a press is not. */
+const write = async (s, i) => {
+  await line(s, i).evaluate(async (row) => {
+    row.scrollIntoView({ block: "center" });
+    const frame = () => new Promise(requestAnimationFrame);
+    for (let still = 0, y = NaN; still < 5; await frame()) {
+      const now = row.getBoundingClientRect().y;
+      still = now === y ? still + 1 : 0;
+      y = now;
+    }
+  });
+  await line(s, i).locator(".said").dblclick();
+};
 const seconds = async (s) => {
   const [m, sec] = (await s.id("player-time").textContent()).split(" / ")[0].split(":").slice(-2).map(Number);
   return m * 60 + sec;
@@ -308,7 +321,7 @@ const LANES = {
     const cut = s.p.getByRole("button", { name: /從這裡切成兩句/ });
     const enabled = async () => (await cut.getAttribute("aria-disabled")) === "false";
 
-    await line(s, 235).locator(".said").dblclick();
+    await write(s, 235);
     await s.p.getByText("先把游標移到第二個人").waitFor();
     await cut.click({ force: true });
     assert.equal(await box.count(), 1, "a cut at the end does nothing, and the writing goes on");
@@ -349,7 +362,7 @@ const LANES = {
     await s.open("meeting/m-week");
     const { transcript, minutes } = await mock.record("m-week");
     const i = transcript.utterances.findIndex((u) => u.id === minutes.decisions[0].evidence[0]);
-    await line(s, i).locator(".said").dblclick();
+    await write(s, i);
     const box = s.p.getByLabel("這一句的文字");
     await box.fill("這版先不做。好，我同意");
     await caretTo(s, 6);
@@ -369,13 +382,13 @@ const LANES = {
     const dialog = s.p.getByRole("dialog", { name: "和下一句合併？" });
     const focused = (i) => () => s.p.evaluate((id) => document.activeElement?.id === id, `line-${i}`);
 
-    await line(s, 235).locator(".said").dblclick();
+    await write(s, 235);
     await box.fill("好 我來寫 API 文件");
     await caretTo(s, 7);
     await s.p.getByRole("button", { name: /從這裡切成兩句/ }).click();
     await until("the line is cut inside a word", async () => (await lines())[236].text === "PI 文件");
     await until("the second half has the focus", focused(236));
-    await line(s, 235).locator(".said").dblclick();
+    await write(s, 235);
     await s.p.getByRole("button", { name: "和下一句合併：「PI 文件」" }).click();
     await until("the cut is taken back", async () => (await lines()).length === 620);
     assert.deepEqual((await lines())[235], { ...before[235], text: "好 我來寫 API 文件", origin: "user" });
@@ -398,7 +411,7 @@ const LANES = {
     const twice = now.findIndex((u, i) => i > same && u.speaker_id === now[i + 1].speaker_id && u.speaker_id === now[i + 2].speaker_id);
     for (let i = same; i < twice; i++) await s.p.keyboard.press("ArrowDown");
     await until("the arrows reach the line", focused(twice));
-    await line(s, twice).locator(".said").dblclick();
+    await write(s, twice);
     await s.p.getByRole("button", { name: /^和下一句合併：「/ }).dblclick();
     await until("two lines are one", async () => (await lines()).length === 618);
     await s.p.waitForTimeout(300);
