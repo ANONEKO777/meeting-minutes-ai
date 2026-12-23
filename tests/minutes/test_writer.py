@@ -475,6 +475,33 @@ def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
     assert bool(minutes.action_items) == shown
 
 
+@pytest.mark.parametrize(
+    ("owner", "still_listed", "shown"),
+    [(None, False, False), (None, True, True), ("s2", False, True)],
+    ids=["it was only a task", "it was a decision too", "the task had an owner"],
+)
+def test_a_deleted_task_does_not_return_as_a_decision(
+    owner: str | None, still_listed: bool, shown: bool
+) -> None:
+    deleted = replace(
+        BY_HAND,
+        text="把伺服器放到新竹",
+        owner=SpeakerId(owner) if owner else None,
+        owner_text=None,
+        due=None,
+        evidence=(UtteranceId("u3"),),
+        origin=Origin.MODEL,
+    )
+    decided = replace(note("伺服器放在新竹", "u3"), origin=Origin.MODEL)
+    keep = kept(
+        decisions=(decided,) if still_listed else (), removed=Removed(action_items=(deleted,))
+    )
+    model = FakeModel(
+        [matters([decision("伺服器放到新竹", 3)])], relation=lambda earlier, later: "重複"
+    )
+    assert bool(write(PLAN, model, keep).decisions) == shown
+
+
 def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
     def model() -> FakeModel:
         return FakeModel(

@@ -43,6 +43,7 @@ from backend.minutes.merge import (
     Decision,
     Judge,
     Relation,
+    are_twins,
     candidates,
     settle,
 )
@@ -229,8 +230,14 @@ class _Assembly:
             if not self._already(hand.open_questions, item)
         ]
         gone = hand.removed
-        decisions = [*hand.decisions, *self._not_removed(decisions, gone.decisions)]
-        action_items = [*hand.action_items, *self._not_removed(action_items, gone.action_items)]
+        listed = (self._keep.decisions, self._keep.action_items) if self._keep else ((), ())
+        decisions = self._not_removed(decisions, gone.decisions)
+        decisions = [*hand.decisions, *self._not_moved(decisions, gone.action_items, listed[0])]
+        action_items = self._not_removed(action_items, gone.action_items)
+        action_items = [
+            *hand.action_items,
+            *self._not_moved(action_items, gone.decisions, listed[1]),
+        ]
         open_questions = [
             *hand.open_questions,
             *self._not_removed(open_questions, gone.open_questions),
@@ -299,6 +306,34 @@ class _Assembly:
             )
 
         return [item for item in items if not deleted(item)]
+
+    def _not_moved(
+        self,
+        items: Sequence[Item],
+        removed: Sequence[Note | ActionItem],
+        listed: Sequence[Note | ActionItem],
+    ) -> list[Item]:
+        """`items` without those the person deleted from the other list: the model may call one
+        matter a decision in one run and a task in the next. When it was in both lists, the person
+        deleted only one of the two, and the other is among those still `listed`."""
+
+        def moved(item: Item) -> bool:
+            new = Found(item.text, item.evidence)
+            if any(are_twins(new, Found(each.text, each.evidence)) for each in listed):
+                return False
+            old = [
+                Found(each.text, each.evidence)
+                for each in removed
+                if _terms_of_task(each) == _terms_of_task(item)
+                and figures(each.text) == figures(new.text)
+            ]
+            return any(
+                self._judge.compared(each, new) is Relation.SAME
+                for each in old
+                if are_twins(new, each)
+            )
+
+        return [item for item in items if not moved(item)]
 
     def _chapters(
         self, topics: Sequence[Topic], hand: _ByHand, ids: Iterator[ItemId]
@@ -389,7 +424,7 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
 
 
 def _terms_of_task(item: Note | ActionItem) -> tuple[str | None, ...]:
-    return (item.owner, item.owner_text, item.due) if isinstance(item, ActionItem) else ()
+    return (item.owner, item.owner_text, item.due) if isinstance(item, ActionItem) else (None,) * 3
 
 
 def _distinct(items: Sequence[Found]) -> list[Found]:

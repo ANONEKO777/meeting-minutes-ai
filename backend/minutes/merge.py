@@ -258,21 +258,19 @@ def sort_out(
     kept: list[Found] = []
     left = list(tasks)
     for decision in decisions:
-        lines = set(decision.evidence)
-        twin = next(
-            (
-                task
-                for task in left
-                if lines & set(task.evidence) and likeness(decision.text, task.text) >= _TWINS
-            ),
-            None,
-        )
+        twin = next((task for task in left if are_twins(decision, task)), None)
         if twin is None:
             kept.append(decision)
         elif not judge.is_task(decision, twin):
             kept.append(decision)
             left.remove(twin)
     return kept, left
+
+
+def are_twins(decision: Found, task: Found) -> bool:
+    """Whether they look like one matter that the model put in both lists."""
+    shared = set(decision.evidence) & set(task.evidence)
+    return bool(shared) and likeness(decision.text, task.text) >= _TWINS
 
 
 def settle_tasks(found: Sequence[FoundTask], judge: Judge, timeline: Timeline) -> list[FoundTask]:
