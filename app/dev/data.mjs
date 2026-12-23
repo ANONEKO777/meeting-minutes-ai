@@ -57,7 +57,25 @@ export function transcriptOf(duration_ms, count, seed = 7) {
   return { speakers, utterances };
 }
 
-export function minutesOf(transcript, duration_ms, chapters = 6) {
+const PROPOSALS = [
+  "報表改成每天早上自動寄出",
+  "請設計師每週三固定來開會",
+  "測試環境改用公司的雲端主機",
+  "登入頁面加上忘記密碼的說明",
+  "錯誤訊息先請客服看過一次，再決定要不要改成比較白話的說法，也順便把英文的部分拿掉",
+  "找客戶一起試用第一版",
+  "設定頁先只留三個選項",
+  "值班表改用共用行事曆",
+  "把 API 的說明放到共用資料夾",
+  "每個月辦一次分享會",
+  "匯出功能先做 PDF",
+  "晚上十點以後不發通知",
+  "報價單統一由業務寄出",
+  "測試帳號每一季換一次密碼",
+  "週報改成條列，不寫長文",
+];
+
+export function minutesOf(transcript, duration_ms, chapters = 6, proposals = 3) {
   const lines = transcript.utterances;
   const at = (share) => lines[Math.min(lines.length - 1, Math.floor(lines.length * share))].id;
   const note = (id, text, ...evidence) => ({ id, text, evidence, origin: "model" });
@@ -95,8 +113,9 @@ export function minutesOf(transcript, duration_ms, chapters = 6) {
       { text: "冠羽", kind: "person", count: 4, first: at(0.3) },
       { text: "值班表", kind: "term", count: 3, first: at(0.4) },
     ],
-    removed: { points: [], decisions: [], action_items: [], open_questions: [] },
+    removed: { points: [], decisions: [], action_items: [], open_questions: [], proposals: [] },
     gaps: [],
+    proposals: PROPOSALS.slice(0, proposals).map((text, i) => note(`r${i + 1}`, text, at((i + 0.5) / proposals))),
   };
 }
 

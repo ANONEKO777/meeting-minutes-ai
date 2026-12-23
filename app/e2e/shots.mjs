@@ -12,6 +12,14 @@ const play = async (s) => {
   await s.p.locator("[data-line='7'] .time").click();
   await s.p.waitForTimeout(500);
 };
+const withProposals = async (s, mock, proposals) => {
+  await mock.control({ stepMs: 100, proposals });
+  await SCREENS["16-minutes"](s);
+  await s.id("more").click();
+  await menu(s, "重新整理會議紀錄").click();
+  await s.p.locator(".rerun").waitFor();
+  await s.p.locator(".rerun").waitFor({ state: "detached" });
+};
 const SCREENS = {
   "01-meetings": async (s, mock) => {
     await mock.control({ stepMs: 4000 });
@@ -121,6 +129,28 @@ const SCREENS = {
     }
     await s.p.getByText("刪除過的 3 項").click();
     await s.p.locator(".deleted").evaluate((el) => el.scrollIntoView({ block: "end" }));
+  },
+  "42-minutes-proposals-3": async (s) => {
+    await SCREENS["16-minutes"](s);
+    await s.p.locator("#m-questions").evaluate((el) => el.scrollIntoView());
+  },
+  "43-minutes-proposals-15": async (s, mock) => {
+    await withProposals(s, mock, 15);
+    await s.p.locator("#m-questions").evaluate((el) => el.scrollIntoView());
+  },
+  "44-minutes-proposals-all": async (s, mock) => {
+    await withProposals(s, mock, 15);
+    await s.button("看其他 11 項").click();
+    await s.p.locator("#m-proposals").evaluate((el) => el.scrollIntoView());
+  },
+  "45-minutes-proposals-0": async (s, mock) => {
+    await withProposals(s, mock, 0);
+    await s.p.locator("#m-questions").evaluate((el) => el.scrollIntoView());
+  },
+  "46-minutes-turned": async (s) => {
+    await SCREENS["16-minutes"](s);
+    await s.id("item-r2").getByRole("button", { name: /^改成待辦/ }).click();
+    await s.id("item-a1").hover();
   },
   "34-mindmap-gap": async (s, mock) => {
     await SCREENS["32-minutes-gaps"](s, mock);

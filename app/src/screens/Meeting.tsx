@@ -41,6 +41,8 @@ export interface Editing {
   readonly locked: boolean;
   readonly transcript: (change: (t: Transcript) => Transcript, send: () => Promise<void>, alsoMinutes?: (m: Minutes) => Minutes) => void;
   readonly minutes: (change: (m: Minutes) => Minutes) => void;
+  /** Takes a change back. What was the model's is the model's again, so the next run may write it anew. */
+  readonly undoMinutes: (change: (m: Minutes) => Minutes) => void;
   /** Asks for the right spelling of `name`, then changes it everywhere in the meeting. */
   readonly correct: (name: string) => void;
 }
@@ -110,6 +112,13 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
     },
     [fail, reload, setDetail],
   );
+  const write = useCallback(
+    (words: Rewording) => {
+      const { transcript: t } = latest.current;
+      if (t) change({ transcript: reword(t, words.lines), ...(words.minutes ? { minutes: words.minutes } : {}) }, () => api.reword(id, words));
+    },
+    [change, api, id],
+  );
   const editing = useMemo(
     (): Editing => ({
       locked,
@@ -123,15 +132,15 @@ function Opened({ detail, setDetail, reload }: { readonly detail: MeetingDetail;
         const next = edit(m);
         change({ minutes: next }, () => api.saveMinutes(id, next));
       },
+      undoMinutes: (edit) => {
+        const { minutes: m } = latest.current;
+        if (m) write({ lines: [], minutes: edit(m) });
+      },
       correct: setCorrecting,
     }),
-    [locked, change, api, id],
+    [locked, change, write, api, id],
   );
 
-  const write = (words: Rewording) => {
-    const { transcript: t } = latest.current;
-    if (t) change({ transcript: reword(t, words.lines), ...(words.minutes ? { minutes: words.minutes } : {}) }, () => api.reword(id, words));
-  };
   const correctAll = (correction: Correction, added: boolean) => {
     setCorrecting(null);
     const { transcript: t, minutes: m } = latest.current;

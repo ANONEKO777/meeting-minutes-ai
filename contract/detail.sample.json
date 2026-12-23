@@ -29,9 +29,11 @@
       "points": [],
       "decisions": [{"id": "d2", "text": "伺服器預算已經確定", "evidence": ["u3"], "origin": "model"}],
       "action_items": [],
-      "open_questions": []
+      "open_questions": [],
+      "proposals": []
     },
-    "gaps": [{"start_ms": 13000, "end_ms": 21000}]
+    "gaps": [{"start_ms": 13000, "end_ms": 21000}],
+    "proposals": [{"id": "r1", "text": "伺服器先租三個月", "evidence": ["u3"], "origin": "model"}]
   },
   "active_job": null
 }

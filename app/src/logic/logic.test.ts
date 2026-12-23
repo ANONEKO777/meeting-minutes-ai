@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readCaption, readDetail, readItemId, readMinutes, readSpeakerId, readUtteranceId } from "../api/types";
 import { putCaption } from "./captions";
-import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, editSummary, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, restoreItem, splitLine } from "./edits";
+import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, editSummary, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, restoreItem, splitLine, turnBack, turnItem } from "./edits";
 import { correct, marker, reword, takeBack } from "./correct";
 import { clock, fileName, nameOf, span, titleFromPath, when } from "./format";
 import { type JobState, onJobEvent } from "./job";
@@ -37,8 +37,9 @@ const detail = readDetail(
       action_items: [{ ...note("a1", "寫文件", ["u2"]), owner: "b", owner_text: null, due: null, status: "open" }],
       open_questions: [note("q1", "什麼時候交", ["u4"])],
       terms: [],
-      removed: { points: [], decisions: [], action_items: [], open_questions: [] },
+      removed: { points: [], decisions: [], action_items: [], open_questions: [], proposals: [] },
       gaps: [{ start_ms: 36000, end_ms: 50000 }],
+      proposals: [note("r1", "文件先寫一半", ["u2"])],
     },
     active_job: null,
   },
@@ -157,10 +158,10 @@ describe("edits", () => {
     expect(cited.chapters[0]?.points[0]).toMatchObject({ evidence: ["u1", "half"], origin: "model" });
     expect([cited.decisions, cited.action_items]).toEqual([minutes.decisions, minutes.action_items]);
   });
-  it.each(["p1", "d1", "a1", "q1"])("edits %s wherever it is, and puts it back after a delete", (id) => {
+  it.each(["p1", "d1", "a1", "q1", "r1"])("edits %s wherever it is, and puts it back after a delete", (id) => {
     const item = readItemId(id, "id");
     const edited = editItem(minutes, item, { text: "改過" });
-    const all = [...edited.decisions, ...edited.action_items, ...edited.open_questions, ...edited.chapters.flatMap((c) => c.points)];
+    const all = [...edited.decisions, ...edited.action_items, ...edited.open_questions, ...edited.proposals, ...edited.chapters.flatMap((c) => c.points)];
     expect(all.filter((n) => n.origin === "user").map((n) => [n.id, n.text])).toEqual([[id, "改過"]]);
     const { removed, ...rest } = removeItem(minutes, item);
     expect(JSON.stringify(rest)).not.toContain(`"${id}"`);
@@ -180,6 +181,33 @@ describe("edits", () => {
     const [u1, u2] = [readUtteranceId("u1", "id"), readUtteranceId("u2", "id")];
     expect(mergeOwner(gone, b, a).removed.action_items[0]?.owner).toBe(a);
     expect(citeKeptLine(gone, u2, u1).removed.action_items[0]?.evidence).toEqual(["u1"]);
+  });
+  it.each([
+    ["r1", "decisions", { decisions: ["r1", "d1", "d2"], action_items: ["a1"], proposals: [] }],
+    ["r1", "action_items", { decisions: ["d1", "d2"], action_items: ["a1", "r1"], proposals: [] }],
+    ["d1", "action_items", { decisions: ["d2"], action_items: ["a1", "d1"], proposals: ["r1"] }],
+    ["a1", "decisions", { decisions: ["a1", "d1", "d2"], action_items: [], proposals: ["r1"] }],
+  ] as const)("turns %s into one of the %s, where it belongs in time, and back", (id, to, lists) => {
+    const item = readItemId(id, "id");
+    const old = [...minutes.proposals, ...minutes.decisions, ...minutes.action_items].find((n) => n.id === id)!;
+    const turned = turnItem(minutes, item, to, transcript);
+    expect({ decisions: turned.decisions.map((n) => n.id), action_items: turned.action_items.map((n) => n.id), proposals: turned.proposals.map((n) => n.id) }).toEqual(lists);
+    expect(turned[to].find((n) => n.id === id)).toMatchObject({ text: old.text, evidence: old.evidence, origin: "user" });
+    expect(readMinutes(JSON.parse(JSON.stringify(turned)), "minutes")).toEqual(turned);
+    expect(turnItem(turned, item, to, transcript)).toBe(turned);
+    expect(turnBack(turned, item, minutes, transcript)).toEqual(minutes);
+    const later = editSummary(turned, "後來寫的");
+    expect(turnBack(later, item, minutes, transcript)).toEqual(editSummary(minutes, "後來寫的"));
+  });
+  it("points proposals at the right lines after a cut and a join", () => {
+    const [u1, u2, half] = [readUtteranceId("u1", "id"), readUtteranceId("u2", "id"), readUtteranceId("half", "id")];
+    const both = { ...minutes, removed: { ...minutes.removed, proposals: minutes.proposals } };
+    for (const [now, wanted] of [
+      [citeBothHalves(both, u2, half), ["u2", "half"]],
+      [citeKeptLine(both, u2, u1), ["u1"]],
+    ] as const) {
+      expect([now.proposals[0]?.evidence, now.removed.proposals[0]?.evidence]).toEqual([wanted, wanted]);
+    }
   });
   it("adds items that the backend's shape accepts", () => {
     const item = { id: readItemId("n1", "id"), text: "新的", evidence: [] };
@@ -355,8 +383,9 @@ describe("one name corrected everywhere, and that taken back", () => {
       chapters: [{ ...minutes.chapters[0]!, title: "冠羽的交接", points: [note("冠羽下週請假")] }],
       decisions: [note("部署改由冠羽負責"), note("先問冠羽")],
       open_questions: [note("冠羽何時回來？")],
+      proposals: [note("請冠羽先試一週")],
       action_items: [task],
-      removed: { ...minutes.removed, action_items: [task] },
+      removed: { ...minutes.removed, action_items: [task], proposals: [note("冠羽兼任組長")] },
     };
     const right = correct({ transcript: t, minutes: made }, { from: "冠羽", to: "冠宇" });
     expect(right.minutes).toEqual(JSON.parse(JSON.stringify(made).replaceAll("冠羽", "冠宇")));
