@@ -1,4 +1,4 @@
-"""One line for each model and kind of run, from the scores that turn.sh left.
+"""One line for each model and kind of run, from the scores that score.sh left.
 
     python scripts/m0/minutes/compare.py <runs folder> [--dev]
 

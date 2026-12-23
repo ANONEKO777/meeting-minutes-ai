@@ -3,11 +3,11 @@
     python scripts/model_slot.py --need-gb 2 -- python -m scripts.m0.minutes.summaries \
         <llama-server> <model> <folder for the results> <run folder>...
 
-free    the model writes from the list of items, as at 56cce86
+free    the model writes from the list of items, as the app did at 56cce86
 cited   it names the items behind each sentence, and a sentence with a figure or a denial that
         those items lack is dropped
 judged  as cited, and a second question for each sentence asks whether the items say all of it
-picked  the model only chooses items, and the program puts their texts together
+picked  the model only chooses items, and the program puts their texts together, as the app does
 """
 
 from __future__ import annotations
@@ -40,9 +40,10 @@ JUDGE = """你要檢查會議摘要裡的一句話。下面先是紀錄，再是
 如果那句話說的每一件事紀錄裡都有，而且意思一樣，ok 就是 true。
 只要有一件事紀錄沒寫、寫反了，或把沒決定的事說成決定了，ok 就是 false。先在 why 說明，再寫 ok。"""
 
-PICK = """下面是一場會議的決議和還沒有結論的事，每一項前面有編號。
-選出沒參加的人最需要知道的項目，最多 6 個，把編號寫在 chosen，最重要的先寫。
-優先選影響大的：日期、金額、方向、做或不做。細節和例行的事不用選。"""
+FREE = """你是會議紀錄員，使用台灣的繁體中文和台灣用語。
+根據下面整理好的紀錄，寫 3 到 5 句的會議摘要，讓沒參加的人知道談了什麼、決定了什麼、還有什麼沒解決。
+只能寫紀錄裡有的事。人名、數字和日期照抄，不能推算。不要逐條列出待辦。"""
+FIGURE = re.compile(r"\d+|[A-Za-z][A-Za-z0-9]+|[零一二三四五六七八九十百千萬兩]{2,}")
 
 
 def schema(**fields: Any) -> dict[str, Any]:
@@ -70,7 +71,19 @@ def free(chat: Chat, titles: list[str], decisions: list[str], questions: list[st
         *(f"- {d}" for d in decisions),
     ]
     record += ["", "還沒有結論：", *(f"- {q}" for q in questions)]
-    return summarize(chat, "\n".join(record)) or ""
+    listed = "\n".join(record)
+
+    def parse(reply: str) -> str:
+        text = tidy(json.loads(reply)["summary"], listed)
+        if strange := [f for f in FIGURE.findall(text) if f.casefold() not in listed.casefold()]:
+            raise ReplyError(f"紀錄裡沒有這些數字或名稱：{'、'.join(strange)}")
+        return text
+
+    messages = (Message(role="system", content=FREE), Message(role="user", content=listed))
+    try:
+        return ask(chat, messages, parse, schema=schema(summary={"type": "string"}), max_tokens=700)
+    except ReplyError:
+        return ""
 
 
 def cited(
@@ -115,32 +128,6 @@ def holds(chat: Chat, text: str, sources: list[str]) -> bool:
         return False
 
 
-def picked(chat: Chat, titles: list[str], decisions: list[str], questions: list[str]) -> str:
-    items = [f"決議：{d}" for d in decisions] + [f"還沒有結論：{q}" for q in questions]
-    chosen = set(range(len(items)))
-    if len(items) > 6:
-        number = {"type": "integer", "minimum": 1, "maximum": len(items)}
-        form = schema(chosen={"type": "array", "items": number, "minItems": 1, "maxItems": 6})
-        listed = "\n".join(f"{n}. {item}" for n, item in enumerate(items, 1))
-        messages = (Message(role="system", content=PICK), Message(role="user", content=listed))
-        chosen = ask(
-            chat,
-            messages,
-            lambda reply: {n - 1 for n in json.loads(reply)["chosen"]},
-            schema=form,
-            max_tokens=100,
-        )
-
-    def join(texts: list[str]) -> str:
-        return "；".join(text.rstrip("。；，") for text in texts)
-
-    settled = [d for n, d in enumerate(decisions) if n in chosen]
-    asked = [q for n, q in enumerate(questions) if n + len(decisions) in chosen]
-    text = f"這場會議談了{'、'.join(titles[:6])}{'等主題' if len(titles) > 6 else ''}。"
-    text += f"決議：{join(settled)}。" if settled else ""
-    return text + (f"還沒有結論：{join(asked)}。" if asked else "")
-
-
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")  # pyright: ignore
     exe, gguf, out, *runs = sys.argv[1:]
@@ -159,7 +146,7 @@ def main() -> None:
                     "free": lambda i=items: free(chat, *i),
                     "cited": lambda s=sentences: "".join(text for text, _ in s),
                     "judged": lambda k=kept: "".join(text for text, _ in k),
-                    "picked": lambda i=items: picked(chat, *i),
+                    "picked": lambda i=items: summarize(chat, *i, []),
                 }
                 print(f"== {run.name} {path.stem} judged in {time.monotonic() - began:.1f} s")
                 for way, write in ways.items():

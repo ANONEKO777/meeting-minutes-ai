@@ -51,6 +51,7 @@ log = logging.getLogger(__name__)
 
 GAP_TITLE = "這一段沒有整理成功"
 _STEPS_AFTER_BLOCKS = 3
+_REPLACING = "（取代先前的「"
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,18 +329,13 @@ class _Assembly:
         open_questions: Sequence[Note],
         failed: Sequence[Block],
     ) -> str:
-        titles = [chapter.title for chapter in chapters if chapter.title != GAP_TITLE]
-        record = ["談到的主題：", *(f"- {title}" for title in titles)]
-        if not decisions:
-            # A point holds what was true at that moment, also when it was overturned later.
-            record += [f"- {point.text}" for chapter in chapters for point in chapter.points[:3]]
-        record += ["", "決議：", *(f"- {item.text}" for item in decisions)]
-        record += ["", "還沒有結論：", *(f"- {item.text}" for item in open_questions)]
-        text = summarize(self._chat, "\n".join(record))
-        if text is None:
-            text = f"這場會議談了{'、'.join(titles)}。"
-            if decisions:
-                text += f"決議：{'；'.join(item.text for item in decisions)}。"
+        text = summarize(
+            self._chat,
+            [chapter.title for chapter in chapters if chapter.title != GAP_TITLE],
+            [item.text.partition(_REPLACING)[0] for item in decisions],
+            [item.text for item in open_questions],
+            [point.text for chapter in chapters for point in chapter.points[:3]],
+        )
         if failed:
             spans = "、".join(f"{_clock(b.start_ms)} 到 {_clock(b.end_ms)}" for b in failed)
             text += f"（{spans} 沒有整理成功，摘要不包含這些部分。）"
@@ -368,7 +364,7 @@ def _decision_text(decision: Decision) -> str:
     if not texts:
         return decision.found.text
     old = "」、「".join(texts)
-    return f"{decision.found.text}（取代先前的「{old}」）"
+    return f"{decision.found.text}{_REPLACING}{old}」）"
 
 
 def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:

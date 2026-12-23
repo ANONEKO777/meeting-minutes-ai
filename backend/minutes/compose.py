@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -21,9 +20,13 @@ _GROUP_SYSTEM = """你會拿到一場會議依時間排列的小主題。
 每一章寫出 first（這一章第一個小主題的編號）和 title（15 個字以內的標題，使用台灣的繁體中文）。
 第一章的 first 一定是 1，後面的 first 要越來越大。"""
 
-_SUMMARY_SYSTEM = """你是會議紀錄員，使用台灣的繁體中文和台灣用語。
-根據下面整理好的紀錄，寫 3 到 5 句的會議摘要，讓沒參加的人知道談了什麼、決定了什麼、還有什麼沒解決。
-只能寫紀錄裡有的事。人名、數字和日期照抄，不能推算。不要逐條列出待辦。"""
+_IN_SUMMARY = 7
+_TITLES_IN_SUMMARY = 6
+
+_PICK_SYSTEM = f"""你會拿到一場會議的紀錄，每一項前面有編號。
+選出沒參加的人最需要知道的項目，最多 {_IN_SUMMARY} 項，把編號寫在 chosen。
+優先選影響大的：日期、金額、方向、做或不做，還有重要但沒有結論的事。
+細節、例行的事和開會流程不要選。"""
 
 
 def _object(**fields: Any) -> dict[str, Any]:
@@ -90,30 +93,57 @@ def _points(topics: Sequence[Topic]) -> tuple[Any, ...]:
     return tuple(point for topic in topics for point in topic.points[:each])
 
 
-_FIGURE = re.compile(r"\d+|[A-Za-z][A-Za-z0-9]+|[零一二三四五六七八九十百千萬兩]{2,}")
+def summarize(
+    chat: Chat,
+    titles: Sequence[str],
+    decisions: Sequence[str],
+    questions: Sequence[str],
+    points: Sequence[str],
+) -> str:
+    """The texts of checked items, put together here. The model only chooses among them, because a
+    summary in its own words said things that no item held. `points` speak when nothing was
+    decided."""
+    settled = decisions or points
+    items = [*settled, *questions]
+    chosen = _pick(chat, items) if len(items) > _IN_SUMMARY else set(range(len(items)))
+    main = [text for at, text in enumerate(settled) if at in chosen]
+    asked = [text for at, text in enumerate(questions, len(settled)) if at in chosen]
+    parts: list[str] = []
+    if titles:
+        more = f"等 {len(titles)} 個主題" if len(titles) > _TITLES_IN_SUMMARY else ""
+        parts.append(f"這場會議談了{'、'.join(titles[:_TITLES_IN_SUMMARY])}{more}")
+    if main:
+        kind = "決議" if decisions else "重點"
+        left_out = f"（共 {len(settled)} 項，這裡列出 {len(main)} 項）"
+        parts.append(f"{kind}{left_out if len(main) < len(settled) else ''}：{_listed(main)}")
+    if asked:
+        parts.append(f"還沒有結論：{_listed(asked)}")
+    return "".join(f"{part}。" for part in parts)
 
 
-def summarize(chat: Chat, record: str) -> str | None:
-    """A summary of `record`, which holds checked items only. None when no reply kept to it."""
+def _listed(texts: Sequence[str]) -> str:
+    return "；".join(text.rstrip("。；，、？? ") for text in texts)
 
-    def parse(reply: str) -> str:
-        try:
-            text = tidy(json.loads(reply)["summary"], record)
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise ReplyError(f"格式不對（{exc!r}）") from exc
-        if not text:
-            raise ReplyError("摘要是空的")
-        known = record.casefold()
-        if strange := [f for f in _FIGURE.findall(text) if f.casefold() not in known]:
-            raise ReplyError(f"紀錄裡沒有這些數字或名稱：{'、'.join(strange)}")
-        return text
 
-    messages = (
-        Message(role="system", content=_SUMMARY_SYSTEM),
-        Message(role="user", content=record),
+def _pick(chat: Chat, items: Sequence[str]) -> set[int]:
+    number = {"type": "integer", "minimum": 1, "maximum": len(items)}
+    schema = _object(
+        chosen={"type": "array", "items": number, "minItems": 1, "maxItems": _IN_SUMMARY}
     )
+    messages = (
+        Message(role="system", content=_PICK_SYSTEM),
+        Message(
+            role="user", content="\n".join(f"{at}. {text}" for at, text in enumerate(items, 1))
+        ),
+    )
+
+    def parse(reply: str) -> set[int]:
+        try:
+            return {int(number) - 1 for number in json.loads(reply)["chosen"]}
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ReplyError(f"格式不對（{exc!r}）") from exc
+
     try:
-        schema = _object(summary={"type": "string"})
-        return ask(chat, messages, parse, schema=schema, max_tokens=700)
+        return ask(chat, messages, parse, schema=schema, max_tokens=150)
     except ReplyError:
-        return None
+        return set(range(_IN_SUMMARY))

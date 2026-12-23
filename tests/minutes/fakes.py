@@ -94,20 +94,20 @@ def notes(
 class FakeModel:
     """`matters` answers both the decisions and the tasks request of a block, and `notes` the third,
     block by block; the last answer repeats. Without
-    `notes` each block gets one topic that points at its last line."""
+    `notes` each block gets one topic that points at its last line. `chosen` answers which items go
+    into the summary of a meeting with many."""
 
     def __init__(
         self,
         matters: Sequence[Answer] = (),
         notes: Sequence[Answer] = (),
         relation: Callable[[str, str], str] = lambda earlier, later: "不同的事",
-        summary: Sequence[str] = ("摘要。",),
+        chosen: Answer = '{"chosen": [1]}',
     ) -> None:
         self._decisions, self._tasks = list(matters), list(matters)
         self._notes = list(notes)
-        self._relation, self._summaries = relation, list(summary)
+        self._relation, self._chosen = relation, chosen
         self.requests: list[str] = []
-        self.summary_records: list[str] = []
 
     def __call__(
         self,
@@ -135,8 +135,7 @@ class FakeModel:
         elif "chapters" in parts:
             answer = {"chapters": [{"first": 1, "title": "全部"}]}
         else:
-            self.summary_records.append(asked)
-            answer = {"summary": _next(self._summaries)}
+            answer = self._chosen
         return answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
 
 
