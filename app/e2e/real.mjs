@@ -119,17 +119,19 @@ async function drive() {
   const [meeting] = readdirSync(join(data, "meetings"));
   const saved = () => JSON.parse(readFileSync(join(data, "meetings", meeting, "transcript.json"), "utf8")).utterances;
   const whole = saved();
-  await page.locator("[data-line='0'] .said").dblclick();
+  // A 「嗯，」 cannot be cut.
+  const at = whole.findIndex((u) => u.text.length >= 6);
+  await page.locator(`[data-line='${at}'] .said`).dblclick();
   await page.keyboard.press("Home");
-  for (let i = 0; i < whole[0].text.length >> 1; i++) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < whole[at].text.length >> 1; i++) await page.keyboard.press("ArrowRight");
   await page.getByRole("button", { name: /從這裡切成兩句/ }).click();
   await until("the cut to be saved", () => saved().length === whole.length + 1);
   await shot("cut");
-  await page.locator("[data-line='0'] .said").dblclick();
+  await page.locator(`[data-line='${at}'] .said`).dblclick();
   await page.getByRole("button", { name: /^和下一句合併：/ }).click();
   await until("the joined line to be saved", () => saved().length === whole.length);
-  assert.ok(JSON.stringify(saved()) === JSON.stringify([{ ...whole[0], origin: "user" }, ...whole.slice(1)]), "the joined line is not what was cut");
-  step("the first line was cut in two and joined again, with the same words and times");
+  assert.ok(JSON.stringify(saved()) === JSON.stringify(whole.map((u, i) => (i === at ? { ...u, origin: "user" } : u))), "the joined line is not what was cut");
+  step("a line was cut in two and joined again, with the same words and times");
 
   await page.getByTestId("back").click();
   await page.getByTestId("new-recording").click();

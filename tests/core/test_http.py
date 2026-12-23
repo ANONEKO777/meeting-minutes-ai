@@ -206,6 +206,17 @@ def test_subtitles(tmp_path: Path) -> None:
         assert srt.count("-->") == vtt.count("-->") == 3
 
 
+def test_a_word_the_aligner_gave_no_length_can_still_be_read_as_a_subtitle(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = put_sample(api, tmp_path)
+        file = api.root / "meetings" / meeting / "transcript.json"
+        transcript = json.loads(file.read_text("utf-8"))
+        transcript["utterances"][0] |= {"start_ms": 1706, "end_ms": 1706}
+        file.write_text(json.dumps(transcript), "utf-8")
+        srt = export(api, meeting, "srt").content.decode()
+        assert srt.startswith("1\n00:00:01,706 --> 00:00:02,406\n")
+
+
 def test_the_mind_map_has_a_branch_for_each_part(tmp_path: Path) -> None:
     with running(tmp_path / "data", FakeEngines()) as api:
         text = export(api, put_sample(api, tmp_path), "mindmap.md").content.decode()

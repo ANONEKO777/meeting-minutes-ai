@@ -175,9 +175,14 @@ def docx(content: Content) -> bytes:
     return out.getvalue()
 
 
+_SHOWN_MS = 700
+"""The shortest time a caption can be read in. The aligner gives a 「嗯」 no length at all."""
+
+
 def _cues(content: Content, separator: str, clean: Callable[[str], str]) -> str:
     def cue(number: int, said: Utterance) -> str:
-        times = f"{_stamp(said.start_ms, separator)} --> {_stamp(said.end_ms, separator)}"
+        end_ms = max(said.end_ms, said.start_ms + _SHOWN_MS)
+        times = f"{_stamp(said.start_ms, separator)} --> {_stamp(end_ms, separator)}"
         text = clean(_one_line(f"{content.speaker(said.speaker_id)}：{said.text}"))
         return f"{number}\n{times}\n{text}\n"
 
