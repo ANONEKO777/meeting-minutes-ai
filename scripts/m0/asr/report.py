@@ -36,6 +36,8 @@ PLANNED = {
     "aishell4": ("whisper", "qwen", "tea"),
     "synthetic": ("whisper-served", "qwen", "tea"),
 }
+APP_RUNS = ("app-whisper", "app-q8", "app-q4i", "app-q8-raised")
+"""What `app.py` ran, the first of which the others are compared to."""
 TERM_RUNS = ("+own", "+own-tw", "+other")
 
 Runs = dict[str, dict[str, list[Heard]]]
@@ -282,6 +284,59 @@ def speeds() -> Table:
     return table if rounds else ["還沒有量。"]
 
 
+def app_runs(runs: Runs) -> Table:
+    table = head(
+        "輸入",
+        "設定",
+        "會議數",
+        "CER",
+        "漏字",
+        "多字",
+        f"CER 減 {APP_RUNS[0]} [以會議重抽]",
+        "標錯說話者的字",
+        "GPU 尖峰增加 MiB",
+        "十分鐘的錄音要幾秒",
+        "失控的段",
+    )
+    for corpus in ("alimeeting", "aishell4"):
+        base = runs.get(f"{corpus}-{APP_RUNS[0]}", {})
+        for config in APP_RUNS:
+            heard = runs.get(f"{corpus}-{config}")
+            if not heard:
+                continue
+            costs = read_json(RUNS / f"{corpus}-{config}.json")["costs"]
+            shared = set(heard) & set(base)
+            ours, theirs = score(heard, shared, [corpus]), score(base, shared, [corpus])
+            for key, blocks in score(heard, set(heard), [corpus]).items():
+                if key.endswith("-fillers"):
+                    continue
+                kind = key.split(".")[1]
+                tally = Tally()
+                windows = [w for w in load_windows([corpus]) if f"{w.id}.{kind}" in heard]
+                for window in windows:
+                    add(tally, window, heard[f"{window.id}.{kind}"])
+                own = [c for c in costs if c["input"].endswith(kind)]
+                n = total(blocks, "all")
+                table.append(
+                    row(
+                        KINDS[key],
+                        config,
+                        len(windows),
+                        f"{n.errors / n.chars:.1%}",
+                        f"{n.left_out / n.chars:.1%}",
+                        f"{n.added / n.chars:.1%}",
+                        points(paired(ours[key], theirs[key], "all", by_meeting=True))
+                        if base and config != APP_RUNS[0]
+                        else "",
+                        f"{tally.wrong_by_segment / tally.chars:.1%}",
+                        max(c["gpu_mib"] for c in own),
+                        round(statistics.median(c["wall_s"] for c in own)),
+                        runaway([h for k in heard if k.endswith(kind) for h in heard[k]]),
+                    )
+                )
+    return table
+
+
 def fill(text: str, name: str, table: Sequence[str]) -> str:
     marks = re.compile(rf"(<!-- table:{name} -->\n).*?(<!-- /table -->)", re.S)
     body = "\n".join(table)
@@ -295,6 +350,7 @@ def main() -> int:
     suffixes = ("", *TERM_RUNS)
     names = {f"{c}-{r}{s}" for c, rs in PLANNED.items() for r in rs for s in suffixes}
     names |= {f"alimeeting-whisper-served{s}" for s in suffixes}
+    names |= {f"{c}-{r}" for c in ("alimeeting", "aishell4") for r in APP_RUNS}
     runs: Runs = {n: load_heard(n) for n in sorted(names) if (RUNS / f"{n}.json").exists()}
     text = DOC.read_text(encoding="utf-8")
     tables: dict[str, list[str]] = {
@@ -302,6 +358,7 @@ def main() -> int:
         "rates": rates(runs),
         "differences": differences(runs),
         "times": times(runs),
+        "app": app_runs(runs),
         "terms": term_hits(runs),
         "speed": speeds(),
     }

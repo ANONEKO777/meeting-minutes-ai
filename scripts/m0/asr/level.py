@@ -24,6 +24,7 @@ from numpy.typing import NDArray
 from prepare import decode, read_textgrid
 
 from backend.core.vad import speech_score, speech_spans
+from backend.live.segmenter import Segmenter
 
 LADDER = (0, 6, 12, 18, 24, 30, 36)
 FRAMES = 600_000 // FRAME_MS
@@ -225,16 +226,6 @@ def prepared(kept: Kept) -> Floats:
     return raised(kept, max(0.0, -20 - loud))
 
 
-RULES: dict[str, Callable[[Kept], Floats]] = {
-    "原音量": lambda kept: raised(kept, 0),
-    "一個音量給整段錄音（第 95 百分位到 -20 dBFS）": prepared,
-    "一律加 24 dB": lambda kept: raised(kept, 24),
-    "一律加 36 dB": lambda kept: raised(kept, 36),
-    "0、12、24 dB 取最高分，不設上限": lambda kept: kept["probs"][[0, 2, 4]].max(axis=0),
-    "App：0、12、24 dB 取最高分，-10 dBFS 以上不算": lambda kept: kept["app"],
-}
-
-
 def marked(times: Iterable[Sequence[int]], frames: int, wider_ms: int = 0) -> Marks:
     marks = np.zeros(frames, dtype=bool)
     for start, end in times:
@@ -242,13 +233,38 @@ def marked(times: Iterable[Sequence[int]], frames: int, wider_ms: int = 0) -> Ma
     return marks
 
 
-def judged(kept: Kept, probs: Floats, group: str) -> tuple[int, int, int, int]:
+def whole_file(probs: Floats) -> Marks:
+    spans = speech_spans(probs, len(probs) * FRAME_MS)
+    return marked([(s.start_ms, s.end_ms) for s in spans], len(probs))
+
+
+def live(probs: Floats) -> Marks:
+    """By the live captions, which cut in their own way. They never see the samples here."""
+    following = iter(probs.tolist())
+    segmenter = Segmenter(lambda _: next(following))
+    said = segmenter.feed(np.zeros(len(probs) * WINDOW, dtype=np.int16)) + segmenter.flush()
+    return marked([(s.start_ms, s.end_ms) for s in said if s.final], len(probs))
+
+
+RULES: dict[str, Callable[[Kept], Marks]] = {
+    "原音量": lambda kept: whole_file(raised(kept, 0)),
+    "一個音量給整段錄音（第 95 百分位到 -20 dBFS）": lambda kept: whole_file(prepared(kept)),
+    "一律加 24 dB": lambda kept: whole_file(raised(kept, 24)),
+    "一律加 36 dB": lambda kept: whole_file(raised(kept, 36)),
+    "0、12、24 dB 取最高分，不設上限": lambda kept: whole_file(
+        kept["probs"][[0, 2, 4]].max(axis=0)
+    ),
+    "App：0、12、24 dB 取最高分，-10 dBFS 以上不算": lambda kept: whole_file(kept["app"]),
+    "即時字幕，原音量": lambda kept: live(raised(kept, 0)),
+    "即時字幕，App": lambda kept: live(kept["app"]),
+}
+
+
+def judged(kept: Kept, heard: Marks, group: str) -> tuple[int, int, int, int]:
     """Frames of speech heard, frames of speech, and the same two for frames that hold none. For
     the quiet person only what no other talks over is speech. For a headset the frames without
     speech are those where only others speak."""
-    frames = len(probs)
-    spans = speech_spans(probs, frames * FRAME_MS)
-    heard = marked([(s.start_ms, s.end_ms) for s in spans], frames)
+    frames = len(heard)
     said, others = marked(kept["said"], frames), marked(kept["near"], frames)
     about = marked(kept["said"], frames, 300)
     if group == "headset":
@@ -279,14 +295,14 @@ def judge() -> list[str]:
     """A markdown table: speech kept over all and in the worst recording, and how much of the time
     without speech counts as speech."""
     lines = [f"| 音量 | {' | '.join(GROUPS)} |", "|" + " --- |" * (len(GROUPS) + 1)]
-    for rule, probs_of in RULES.items():
+    for rule, heard_by in RULES.items():
         cells: list[str] = []
         for starts in GROUPS.values():
             counts: list[tuple[int, int, int, int]] = []
             for path in sorted(KEPT.glob("*.npz")):
                 if path.name.startswith(starts):
                     kept: Kept = dict(np.load(path))
-                    counts.append(judged(kept, probs_of(kept), str(starts)))
+                    counts.append(judged(kept, heard_by(kept), str(starts)))
             heard, said, wrong, silent = (sum(c) for c in zip(*counts, strict=True))
             worst = min((c[0] / c[1] for c in counts if c[1]), default=0.0)
             speech = f"{heard / said:.0%}（最差 {worst:.0%}）、" if said else ""
