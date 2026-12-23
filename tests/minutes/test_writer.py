@@ -239,12 +239,57 @@ def test_a_later_decision_replaces_the_earlier_one_and_says_so() -> None:
             matters([decision("活動六月一號開始", 1)]),
             matters([decision("活動改成六月三號開始", 1)]),
         ],
-        relation=lambda earlier, later: "後者改掉前者",
+        relation=lambda earlier, later: "改掉",
     )
     (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
     assert only.text.startswith("活動改成六月三號開始")
     assert "活動六月一號開始" in only.text
     assert only.evidence == ("u1", "u2")
+
+
+def test_two_decisions_that_both_hold_stay_two_when_nobody_took_the_first_one_back() -> None:
+    transcript = meeting(
+        ("s1", "新品這個月多做一點宣傳。"),
+        ("s2", "舊的產品就降價，買新的送舊的。"),
+    )
+    model = FakeModel(
+        [
+            matters([decision("新品這個月加強宣傳", 1)]),
+            matters([decision("舊產品降價並搭配新品贈送", 1)]),
+        ],
+        relation=lambda earlier, later: "改掉",
+        taken_back=False,
+    )
+    texts = [each.text for each in write(transcript, model, limits=LINE_BLOCKS).decisions]
+    assert texts == ["新品這個月加強宣傳", "舊產品降價並搭配新品贈送"]
+
+
+@pytest.mark.parametrize(
+    ("first", "change", "texts"),
+    [
+        (
+            "活動六月一號開始",
+            ("六月一號", "六月三號"),
+            ["活動改到六月三號（取代先前的「活動六月一號開始」）"],
+        ),
+        (
+            "活動六月一號開始",
+            ("五月二十號", "六月三號"),
+            ["活動六月一號開始", "活動改到六月三號"],
+        ),
+        ("活動在六月", ("六月", "六月三號"), ["活動改到六月三號"]),
+    ],
+    ids=["names both", "names a date the first one never had", "only adds the day"],
+)
+def test_a_change_has_to_name_what_it_changed(
+    first: str, change: tuple[str, str], texts: list[str]
+) -> None:
+    model = FakeModel(
+        [matters([decision(first, 1)]), matters([decision("活動改到六月三號", 1)])],
+        relation=lambda earlier, later: "改掉",
+        change=change,
+    )
+    assert [d.text for d in write(REVERSED, model, limits=LINE_BLOCKS).decisions] == texts
 
 
 def test_a_replaced_decision_with_the_same_words_is_not_mentioned() -> None:
@@ -253,7 +298,7 @@ def test_a_replaced_decision_with_the_same_words_is_not_mentioned() -> None:
             matters([decision("活動六月三號開始", 1)]),
             matters([decision("活動六月三號開始。", 1)]),
         ],
-        relation=lambda earlier, later: "後者改掉前者",
+        relation=lambda earlier, later: "改掉",
     )
     (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
     assert only.text == "活動六月三號開始。"
@@ -265,7 +310,7 @@ def test_a_repeated_decision_is_one_with_all_evidence() -> None:
             matters([decision("活動六月一號開始", 1)]),
             matters([decision("活動訂在六月開始", 1)]),
         ],
-        relation=lambda earlier, later: "同一件事",
+        relation=lambda earlier, later: "重複",
     )
     (only,) = write(REVERSED, model, limits=LINE_BLOCKS).decisions
     assert only.text == "活動訂在六月開始"
@@ -276,7 +321,7 @@ def test_the_same_words_for_two_people_stay_two_tasks() -> None:
     transcript = meeting(("s1", "我寫週報。"), ("s2", "我也寫週報。"))
     model = FakeModel(
         [matters(tasks=[task("寫週報", 1, owner="美玲"), task("寫週報", 2, owner="志豪")])],
-        relation=lambda earlier, later: "同一件事",
+        relation=lambda earlier, later: "重複",
     )
     assert [item.owner for item in write(transcript, model).action_items] == ["s1", "s2"]
 
@@ -291,7 +336,7 @@ def test_a_task_called_off_later_is_gone() -> None:
             matters(tasks=[task("找翻譯社翻譯越南文", 1, owner="林雅婷")]),
             matters(withdrawn=[{"evidence": [1], "text": "越南文的翻譯取消"}]),
         ],
-        relation=lambda earlier, later: "後者取消前者",
+        relation=lambda earlier, later: "取消",
     )
     assert write(transcript, model, limits=LINE_BLOCKS).action_items == ()
 
@@ -318,7 +363,7 @@ def test_what_the_person_wrote_stays_and_is_not_repeated() -> None:
                 ]
             )
         ],
-        relation=lambda earlier, later: "同一件事",
+        relation=lambda earlier, later: "重複",
     )
     minutes = write(PLAN, model, kept(action_items=(BY_HAND,)))
     assert minutes.action_items[0] == BY_HAND
@@ -336,7 +381,7 @@ def test_a_correction_by_hand_is_not_undone(line: int, texts: list[str]) -> None
     by_hand = Note(ItemId("i6"), "伺服器用台南那台", (UtteranceId(f"u{line}"),), Origin.USER)
     model = FakeModel(
         [matters([decision("伺服器用新竹那台", 3)])],
-        relation=lambda earlier, later: "後者改掉前者",
+        relation=lambda earlier, later: "改掉",
     )
     assert [d.text for d in write(PLAN, model, kept(decisions=(by_hand,))).decisions] == texts
 
@@ -380,13 +425,13 @@ def test_what_the_person_deleted_stays_away_and_stays_on_record() -> None:
 @pytest.mark.parametrize(
     ("deleted", "relation", "shown"),
     [
-        (note("新竹的那台當伺服器", "u3"), "同一件事", False),
-        (note("新竹的那台當伺服器", "u3"), "不同的事", True),
-        (note("伺服器用台南那台", "u3"), "後者改掉前者", True),
-        (note("伺服器用新竹那 3 台", "u3"), "同一件事", True),
-        (note("伺服器用新竹那台", "u1"), "同一件事", True),
-        (note("伺服器用新竹那台。"), "不同的事", False),
-        (note("新竹的那台當伺服器"), "同一件事", True),
+        (note("新竹的那台當伺服器", "u3"), "重複", False),
+        (note("新竹的那台當伺服器", "u3"), "都算數", True),
+        (note("伺服器用台南那台", "u3"), "改掉", True),
+        (note("伺服器用新竹那 3 台", "u3"), "重複", True),
+        (note("伺服器用新竹那台", "u1"), "重複", True),
+        (note("伺服器用新竹那台。"), "都算數", False),
+        (note("新竹的那台當伺服器"), "重複", True),
     ],
     ids=[
         "the same in other words",
@@ -408,8 +453,13 @@ def test_only_the_same_matter_counts_as_deleted(deleted: Note, relation: str, sh
 
 @pytest.mark.parametrize(
     ("owner", "due", "shown"),
-    [("s2", "下週三", False), ("s1", "下週三", True), ("s2", "明天", True)],
-    ids=["the same", "another owner", "another date"],
+    [
+        ("s2", "下週三", False),
+        ("s2", "下週三之前", False),
+        ("s1", "下週三", True),
+        ("s2", "明天", True),
+    ],
+    ids=["the same", "the same date in other words", "another owner", "another date"],
 )
 def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
     owner: str, due: str, shown: bool
@@ -424,10 +474,55 @@ def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
     )
     model = FakeModel(
         [matters(tasks=[task("寫 API 文件", 1, 2, owner="志豪", due="下週三")])],
-        relation=lambda earlier, later: "同一件事",
+        relation=lambda earlier, later: "重複",
     )
     minutes = write(PLAN, model, kept(removed=Removed(action_items=(deleted,))))
     assert bool(minutes.action_items) == shown
+
+
+@pytest.mark.parametrize(
+    ("owner", "still_listed", "shown"),
+    [(None, False, False), (None, True, True), ("s2", False, True)],
+    ids=["it was only a task", "it was a decision too", "the task had an owner"],
+)
+def test_a_deleted_task_does_not_return_as_a_decision(
+    owner: str | None, still_listed: bool, shown: bool
+) -> None:
+    deleted = replace(
+        BY_HAND,
+        text="把伺服器放到新竹",
+        owner=SpeakerId(owner) if owner else None,
+        owner_text=None,
+        due=None,
+        evidence=(UtteranceId("u3"),),
+        origin=Origin.MODEL,
+    )
+    decided = replace(note("伺服器放在新竹", "u3"), origin=Origin.MODEL)
+    keep = kept(
+        decisions=(decided,) if still_listed else (), removed=Removed(action_items=(deleted,))
+    )
+    model = FakeModel(
+        [matters([decision("伺服器放到新竹", 3)])], relation=lambda earlier, later: "重複"
+    )
+    assert bool(write(PLAN, model, keep).decisions) == shown
+
+
+def test_an_item_the_person_left_in_the_list_is_not_taken_for_a_deleted_one() -> None:
+    left, deleted = note("伺服器用新竹那台", "u3"), note("新竹的那台當伺服器", "u3", item_id="i2")
+    point, deleted_point = note("公告請 Kevin 改", "u4"), note("Kevin 改公告", "u4", item_id="i4")
+    model = FakeModel(
+        [matters([decision("伺服器用新竹那台", 3)])],
+        [notes(("公告", [("公告請 Kevin 改", [4])]))],
+        relation=lambda earlier, later: "重複",
+    )
+    keep = kept(
+        chapters=(Chapter(ItemId("i3"), "公告", 0, 40_000, (point,)),),
+        decisions=(left,),
+        removed=Removed(points=(deleted_point,), decisions=(deleted,)),
+    )
+    minutes = write(PLAN, model, keep)
+    assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
+    assert [p.text for p in minutes.chapters[0].points] == ["公告請 Kevin 改"]
 
 
 def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
@@ -437,7 +532,7 @@ def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
                 matters([decision("活動六月一號開始", 1)]),
                 matters([decision("活動改成六月三號開始", 1)]),
             ],
-            relation=lambda earlier, later: "後者改掉前者",
+            relation=lambda earlier, later: "改掉",
         )
 
     first = write(REVERSED, model(), limits=LINE_BLOCKS)
@@ -483,7 +578,7 @@ def test_a_plan_that_was_overturned_stays_out_of_the_summary() -> None:
     settled = matters([decision("活動訂六月一號開始", 1), decision("活動改成六月三號開始", 2)])
     minutes = write(
         transcript,
-        FakeModel([settled], [topic], relation=lambda earlier, later: "後者改掉前者"),
+        FakeModel([settled], [topic], relation=lambda earlier, later: "改掉"),
     )
     (chapter,) = minutes.chapters
     assert [point.text for point in chapter.points] == ["活動訂六月一號開始"]

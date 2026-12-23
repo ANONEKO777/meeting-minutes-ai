@@ -10,9 +10,9 @@ from enum import StrEnum
 from typing import Any, TypeVar
 
 from backend.llm.client import Chat, Message, ReplyError, ask
-from backend.minutes.extract import Found, FoundTask
+from backend.minutes.extract import Decided, Found, FoundTask
 from backend.minutes.timeline import Timeline
-from backend.minutes.wording import likeness
+from backend.minutes.wording import likeness, pairs
 
 F = TypeVar("F", bound=Found)
 
@@ -23,28 +23,58 @@ _TWINS = 0.4
 
 
 class Relation(StrEnum):
-    SAME = "同一件事"
-    REPLACES = "後者改掉前者"
-    CANCELS = "後者取消前者"
-    OTHER = "不同的事"
+    SAME = "重複"
+    REPLACES = "改掉"
+    CANCELS = "取消"
+    OTHER = "都算數"
 
 
-_SYSTEM = """你要比較同一場會議裡先後出現的兩項紀錄，判斷它們的關係：
+_SYSTEM = """你會拿到同一場會議裡先後說到的兩項紀錄，判斷說了後者以後，前者還算不算數。
 
-- 「同一件事」：說的是同一個決定或同一件工作，只是寫法或詳細程度不同，內容沒有衝突。
-- 「後者改掉前者」：同一個主題，但是後者的結論不一樣，前者因此不算數。
-  例如日期、人選、數量或做法改了。
-- 「後者取消前者」：後者說前者不用做了，或不算數了。
-- 「不同的事」：各自獨立，兩項都成立。主題相近但談的是不同的東西，也算不同的事。
+- 「都算數」：兩項可以同時照做。後者是另一件事，或是在前者之外再加上的做法。
+  對象、產品、部門、客群、時段或步驟不同，都是這一種，主題相近也一樣。
+- 「重複」：兩項是同一個決定或同一件工作，後者只是換個說法、再說一次，或補上細節。
+  只留後者，不會少掉任何一件事。
+- 「改掉」：兩項回答同一個問題，但是答案不同，只能照其中一項做。
+  例如日期、人選、數量或選的東西換成另一個。
+- 「取消」：後者說前者不用做了。
 
-先在 why 用一句話說明，再選 relation。不確定就選「不同的事」。"""
-
+逐字稿的一段話常常講好幾件事，只比較兩項紀錄寫的事。
+先在 why 用一句話說明兩項各是什麼事、能不能同時照兩項做，再選 relation。
+選「改掉」時，在 old 照抄前者被換掉的那幾個字，在 new 照抄後者換成的那幾個字。
+其他情形 old 和 new 都寫空字串。
+不確定就選「都算數」。"""
+_TEXT = {"type": "string"}
 _SCHEMA: dict[str, Any] = {
     "type": "object",
-    "properties": {"why": {"type": "string"}, "relation": {"enum": [r.value for r in Relation]}},
-    "required": ["why", "relation"],
+    "properties": {
+        "why": _TEXT,
+        "relation": {"enum": [each.value for each in Relation]},
+        "old": _TEXT,
+        "new": _TEXT,
+    },
+    "required": ["why", "relation", "old", "new"],
     "additionalProperties": False,
 }
+_IN_TEXT = 0.6
+"""The share of the character pairs of `old` and `new` that the items must hold."""
+
+_OVERTURNED = "推翻"
+_OVERTURNED_SYSTEM = f"""你會拿到會議裡先前說定的一件事，和後來的一段逐字稿。
+判斷後來這段話有沒有推翻先前說定的事。
+
+- 「{_OVERTURNED}」：有人說先前的不行、不要了，或明白換成另一個日期、人選、數量或選擇。
+  照先前說的去做就錯了。
+- 「沒有推翻」：後來這段話是再加上別的做法、談別的對象，或只是再說一次。照先前說的去做沒有錯。
+
+先在 quote 照抄推翻它的那句話，沒有就寫空字串。再選 answer。不確定就選「沒有推翻」。"""
+_OVERTURNED_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"quote": _TEXT, "answer": {"enum": [_OVERTURNED, "沒有推翻"]}},
+    "required": ["quote", "answer"],
+    "additionalProperties": False,
+}
+_LATER_CHARS = 600
 
 _TASK = "待辦"
 _KIND_SYSTEM = f"""你會拿到會議裡的一件事和相關的逐字稿，判斷它在會議紀錄裡是哪一種：
@@ -68,6 +98,14 @@ class Judge:
         self._chat, self._timeline = chat, timeline
 
     def relation(self, earlier: Found, later: Found) -> Relation:
+        """What `later` does to `earlier`. To hide a decision that holds is worse than to list an
+        outdated one, so `earlier` is only gone when the talk itself takes it back as well."""
+        relation = self.compared(earlier, later)
+        gone = relation in (Relation.REPLACES, Relation.CANCELS)
+        return Relation.OTHER if gone and not self._overturned(earlier, later) else relation
+
+    def compared(self, earlier: Found, later: Found) -> Relation:
+        """How the two texts relate, whatever anybody meant to change."""
         parts = [
             f"{title}：{item.text}\n逐字稿：\n{self._timeline.quote(item.evidence)}"
             for title, item in (("前者", earlier), ("後者", later))
@@ -76,10 +114,40 @@ class Judge:
             Message(role="system", content=_SYSTEM),
             Message(role="user", content="\n\n".join(parts)),
         )
+
+        def parse(reply: str) -> Relation:
+            return _relation(reply, earlier.text, later.text)
+
         try:
-            return ask(self._chat, messages, _relation, schema=_SCHEMA, max_tokens=200, attempts=2)
+            return ask(self._chat, messages, parse, schema=_SCHEMA, max_tokens=250, attempts=2)
         except ReplyError:
             return Relation.OTHER
+
+    def _overturned(self, earlier: Found, later: Found) -> bool:
+        """The text of `later` is not shown: the model that wrote it may have put a contrast into
+        it that nobody made."""
+        timeline = self._timeline
+        since = [each for each in later.evidence if each not in earlier.evidence]
+        said = "\n".join(map(timeline.names.said, timeline.around(since or later.evidence, 1, 1)))
+        asked = (
+            f"先前說定的事：{earlier.text}\n當時的逐字稿：\n{timeline.quote(earlier.evidence)}\n\n"
+            f"後來的逐字稿：\n{said[-_LATER_CHARS:]}"
+        )
+        messages = (
+            Message(role="system", content=_OVERTURNED_SYSTEM),
+            Message(role="user", content=asked),
+        )
+        try:
+            return ask(
+                self._chat,
+                messages,
+                _is_overturned,
+                schema=_OVERTURNED_SCHEMA,
+                max_tokens=200,
+                attempts=2,
+            )
+        except ReplyError:
+            return False
 
     def is_task(self, decision: Found, task: Found) -> bool:
         """Which of the two one matter is, when the model listed it as both."""
@@ -102,11 +170,29 @@ def _is_task(reply: str) -> bool:
         raise ReplyError(f"kind 不對（{exc!r}）") from exc
 
 
-def _relation(reply: str) -> Relation:
+def _relation(reply: str, earlier: str, later: str) -> Relation:
+    """A change has to name what it changed. One that only adds to the old words is a detail."""
     try:
-        return Relation(json.loads(reply)["relation"])
-    except (ValueError, KeyError, TypeError) as exc:
+        doc = json.loads(reply)
+        relation, old, new = Relation(doc["relation"]), pairs(doc["old"]), pairs(doc["new"])
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ReplyError(f"relation 不對（{exc!r}）") from exc
+    if relation is not Relation.REPLACES:
+        return relation
+    if not (_holds(earlier, old) and _holds(later, new)):
+        return Relation.OTHER
+    return Relation.SAME if old <= new else Relation.REPLACES
+
+
+def _holds(text: str, words: set[str]) -> bool:
+    return bool(words) and len(words & pairs(text)) >= _IN_TEXT * len(words)
+
+
+def _is_overturned(reply: str) -> bool:
+    try:
+        return json.loads(reply)["answer"] == _OVERTURNED
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ReplyError(f"answer 不對（{exc!r}）") from exc
 
 
 def candidates(item: Found, others: Sequence[F]) -> list[F]:
@@ -128,6 +214,20 @@ class Decision:
 
     found: Found
     replaced: list[Found] = field(default_factory=list[Found])
+
+
+def settle(
+    decided: Sequence[Decided], tasks: Sequence[FoundTask], judge: Judge, timeline: Timeline
+) -> tuple[list[Decision], list[FoundTask]]:
+    """What holds at the end of the meeting, of what all blocks gave."""
+    withdrawn = [item for each in decided for item in each.withdrawn]
+    listed, tasks = sort_out([item for each in decided for item in each.decisions], tasks, judge)
+    decisions = settle_decisions(listed, judge, timeline)
+    standing = still_standing([each.found for each in decisions], withdrawn, judge, timeline)
+    decisions = [each for each in decisions if each.found in standing]
+    takebacks = [*withdrawn, *(each.found for each in decisions)]
+    settled = settle_tasks(tasks, judge, timeline)
+    return decisions, still_standing(settled, takebacks, judge, timeline)
 
 
 def settle_decisions(found: Sequence[Found], judge: Judge, timeline: Timeline) -> list[Decision]:
@@ -158,21 +258,19 @@ def sort_out(
     kept: list[Found] = []
     left = list(tasks)
     for decision in decisions:
-        lines = set(decision.evidence)
-        twin = next(
-            (
-                task
-                for task in left
-                if lines & set(task.evidence) and likeness(decision.text, task.text) >= _TWINS
-            ),
-            None,
-        )
+        twin = next((task for task in left if are_twins(decision, task)), None)
         if twin is None:
             kept.append(decision)
         elif not judge.is_task(decision, twin):
             kept.append(decision)
             left.remove(twin)
     return kept, left
+
+
+def are_twins(decision: Found, task: Found) -> bool:
+    """Whether they look like one matter that the model put in both lists."""
+    shared = set(decision.evidence) & set(task.evidence)
+    return bool(shared) and likeness(decision.text, task.text) >= _TWINS
 
 
 def settle_tasks(found: Sequence[FoundTask], judge: Judge, timeline: Timeline) -> list[FoundTask]:

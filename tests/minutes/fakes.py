@@ -95,19 +95,24 @@ class FakeModel:
     """`matters` answers both the decisions and the tasks request of a block, and `notes` the third,
     block by block; the last answer repeats. Without
     `notes` each block gets one topic that points at its last line. `chosen` answers which items go
-    into the summary of a meeting with many, and `kind` what a matter in both lists is."""
+    into the summary of a meeting with many, and `kind` what a matter in both lists is. `taken_back`
+    answers whether the talk takes an earlier matter back, and `change` names what a relation
+    changed, which else is the whole text."""
 
     def __init__(
         self,
         matters: Sequence[Answer] = (),
         notes: Sequence[Answer] = (),
-        relation: Callable[[str, str], str] = lambda earlier, later: "不同的事",
+        relation: Callable[[str, str], str] = lambda earlier, later: "都算數",
         chosen: Answer = '{"chosen": [1]}',
         kind: str = "待辦",
+        taken_back: bool = True,
+        change: tuple[str, str] | None = None,
     ) -> None:
         self._decisions, self._tasks = list(matters), list(matters)
         self._notes = list(notes)
         self._relation, self._chosen, self._kind = relation, chosen, kind
+        self._taken_back, self._change = taken_back, change
         self.requests: list[str] = []
 
     def __call__(
@@ -132,7 +137,11 @@ class FakeModel:
             answer = _with_quotes(answer, asked)
         elif "relation" in parts:
             earlier, later = re.findall(r"^[前後]者：(.*)$", asked, re.MULTILINE)
-            answer = {"why": "", "relation": self._relation(earlier, later)}
+            old, new = self._change or (earlier, later)
+            relation = self._relation(earlier, later)
+            answer = {"why": "", "relation": relation, "old": old, "new": new}
+        elif "answer" in parts:
+            answer = {"quote": "", "answer": "推翻" if self._taken_back else "沒有推翻"}
         elif "kind" in parts:
             answer = {"why": "", "kind": self._kind}
         elif "chapters" in parts:

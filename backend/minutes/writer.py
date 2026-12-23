@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import logging
+import re
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -43,11 +44,9 @@ from backend.minutes.merge import (
     Decision,
     Judge,
     Relation,
+    are_twins,
     candidates,
-    settle_decisions,
-    settle_tasks,
-    sort_out,
-    still_standing,
+    settle,
 )
 from backend.minutes.timeline import Timeline
 from backend.minutes.wording import likeness
@@ -57,6 +56,8 @@ Item = TypeVar("Item", Note, ActionItem)
 
 _STEPS_AFTER_BLOCKS = 3
 _REPLACING = "（取代先前的「"
+_BEFORE = re.compile("(?:之前|以前|前)$")
+"""「下週五」 and 「下週五之前」 are one deadline."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,16 +206,18 @@ class _Assembly:
         keep: Minutes | None,
         step: Callable[[], None],
     ) -> None:
-        self._transcript, self._chat, self._keep, self._step = transcript, chat, keep, step
+        self._transcript, self._chat, self._step = transcript, chat, step
+        self._hand = _ByHand.of(keep)
+        self._left = keep or Minutes("", Origin.MODEL, (), (), (), (), ())
         self._timeline = Timeline(transcript)
         self._judge = Judge(chat, self._timeline)
 
     def minutes(self, reading: _Reading) -> Minutes:
-        decided, tasks = self._settle(reading)
+        decided, tasks = settle(reading.decided, reading.tasks, self._judge, self._timeline)
         questions = _distinct([item for each in reading.notes for item in each.questions])
         self._step()
 
-        hand = _ByHand.of(self._keep)
+        hand = self._hand
         ids = hand.fresh_ids()
         decisions = [
             Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
@@ -232,11 +235,16 @@ class _Assembly:
             if not self._already(hand.open_questions, item)
         ]
         gone = hand.removed
-        decisions = [*hand.decisions, *self._not_removed(decisions, gone.decisions)]
-        action_items = [*hand.action_items, *self._not_removed(action_items, gone.action_items)]
+        left = self._left
+        decisions = self._not_removed(decisions, gone.decisions, left.decisions)
+        decisions = self._not_moved(decisions, gone.action_items, left.decisions)
+        decisions = [*hand.decisions, *decisions]
+        action_items = self._not_removed(action_items, gone.action_items, left.action_items)
+        action_items = self._not_moved(action_items, gone.decisions, left.action_items)
+        action_items = [*hand.action_items, *action_items]
         open_questions = [
             *hand.open_questions,
-            *self._not_removed(open_questions, gone.open_questions),
+            *self._not_removed(open_questions, gone.open_questions, left.open_questions),
         ]
         decisions.sort(key=self._place)
         action_items.sort(key=self._place)
@@ -263,18 +271,6 @@ class _Assembly:
             tuple(Span(block.start_ms, block.end_ms) for block in reading.failed),
         )
 
-    def _settle(self, reading: _Reading) -> tuple[list[Decision], list[FoundTask]]:
-        timeline, judge = self._timeline, self._judge
-        withdrawn = [item for each in reading.decided for item in each.withdrawn]
-        listed = [item for each in reading.decided for item in each.decisions]
-        decisions, tasks = sort_out(listed, reading.tasks, judge)
-        decided = settle_decisions(decisions, judge, timeline)
-        standing = still_standing([each.found for each in decided], withdrawn, judge, timeline)
-        decided = [each for each in decided if each.found in standing]
-        settled = settle_tasks(tasks, judge, timeline)
-        takebacks = [*withdrawn, *(each.found for each in decided)]
-        return decided, still_standing(settled, takebacks, judge, timeline)
-
     def _place(self, item: Note | ActionItem) -> int:
         return self._timeline.first(item.evidence)
 
@@ -285,17 +281,20 @@ class _Assembly:
         def same(each: Found) -> bool:
             if likeness(item.text, each.text) > 0.7:
                 return True
-            relation = self._judge.relation(each, item)
+            relation = self._judge.compared(each, item)
             shared = bool(set(each.evidence) & set(item.evidence))
             return relation is Relation.SAME or (shared and relation is not Relation.OTHER)
 
         written = [Found(each.text, each.evidence) for each in by_hand]
         return any(same(each) for each in candidates(item, written))
 
-    def _not_removed(self, items: Sequence[Item], removed: Sequence[Item]) -> list[Item]:
+    def _not_removed(
+        self, items: Sequence[Item], removed: Sequence[Item], left: Sequence[Item]
+    ) -> list[Item]:
         """`items` without those the person deleted before. To lose a new item that is true is
         worse than to show a deleted one again, so unlike `_already` this takes an item about the
-        same lines that says anything else, such as another date or owner, for a new one."""
+        same lines that says anything else, such as another date or owner, for a new one. What the
+        person `left` in the list is only deleted when it has the very words of one that is."""
 
         def deleted(item: Item) -> bool:
             new, lines = Found(item.text, item.evidence), set(item.evidence)
@@ -308,12 +307,42 @@ class _Assembly:
             ]
             if any(likeness(new.text, each.text) == 1 for each in old):
                 return True
+            if any(likeness(new.text, each.text) == 1 for each in left):
+                return False
             alike = [e for e in old if e.evidence and figures(e.text) == figures(new.text)]
             return any(
-                self._judge.relation(each, new) is Relation.SAME for each in candidates(new, alike)
+                self._judge.compared(each, new) is Relation.SAME for each in candidates(new, alike)
             )
 
         return [item for item in items if not deleted(item)]
+
+    def _not_moved(
+        self,
+        items: Sequence[Item],
+        removed: Sequence[Note | ActionItem],
+        left: Sequence[Item],
+    ) -> list[Item]:
+        """`items` without those the person deleted from the other list: the model may call one
+        matter a decision in one run and a task in the next. When it was in both lists, the person
+        deleted only one of the two, and the other is among those `left`."""
+
+        def moved(item: Item) -> bool:
+            new = Found(item.text, item.evidence)
+            if any(are_twins(new, Found(each.text, each.evidence)) for each in left):
+                return False
+            old = [
+                Found(each.text, each.evidence)
+                for each in removed
+                if _terms_of_task(each) == _terms_of_task(item)
+                and figures(each.text) == figures(new.text)
+            ]
+            return any(
+                self._judge.compared(each, new) is Relation.SAME
+                for each in old
+                if are_twins(new, each)
+            )
+
+        return [item for item in items if not moved(item)]
 
     def _chapters(
         self, topics: Sequence[Topic], hand: _ByHand, ids: Iterator[ItemId]
@@ -321,6 +350,7 @@ class _Assembly:
         timeline = self._timeline
         chapters: list[Chapter] = []
         by_hand = [point for _, point in hand.points]
+        left = [point for chapter in self._left.chapters for point in chapter.points]
         for topic in topics:
             lines = [each for point in topic.points for each in point.evidence]
             points = [
@@ -328,7 +358,7 @@ class _Assembly:
                 for point in topic.points
                 if not _repeats(point, by_hand)
             ]
-            points = tuple(self._not_removed(points, hand.removed.points))
+            points = tuple(self._not_removed(points, hand.removed.points, left))
             chapters.append(
                 Chapter(
                     next(ids), topic.title, timeline.start_ms(lines), timeline.end_ms(lines), points
@@ -404,7 +434,9 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
 
 
 def _terms_of_task(item: Note | ActionItem) -> tuple[str | None, ...]:
-    return (item.owner, item.owner_text, item.due) if isinstance(item, ActionItem) else ()
+    if not isinstance(item, ActionItem):
+        return (None, None, None)
+    return (item.owner, item.owner_text, item.due and _BEFORE.sub("", item.due))
 
 
 def _distinct(items: Sequence[Found]) -> list[Found]:
