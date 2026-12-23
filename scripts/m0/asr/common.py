@@ -1,7 +1,8 @@
 """Paths, shapes and file helpers of the speech recogniser measurement (`docs/m0/asr.md`).
 
 Raw data and results live in `<main checkout>/.work/m0`, never in git. `M0_WORK` names another
-folder. `M0_ENGINES` names the folder that holds `models/` and `runtimes/`.
+folder and `M0_DATA` one for the meetings alone. `M0_ENGINES` names the folder that holds `models/`
+and `runtimes/`.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ SAMPLE_RATE = 16_000
 _ROOT = Path(__file__).resolve().parents[3]
 MAIN = _ROOT.parents[1] if _ROOT.parent.name == ".worktrees" else _ROOT
 WORK = Path(os.environ.get("M0_WORK") or MAIN / ".work" / "m0")
+DATA = Path(os.environ.get("M0_DATA") or WORK / "data")
 ENGINES = Path(
     os.environ.get("M0_ENGINES") or MAIN.parent / "speech-subtitle-ai" / ".work" / "models-cache"
 )

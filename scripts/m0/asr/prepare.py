@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from common import SAMPLE_RATE, WORK, Said, Samples, Window, input_wav, save_window, write_wav
+from common import DATA, SAMPLE_RATE, Said, Samples, Window, input_wav, save_window, write_wav
 
 START_MS, LENGTH_MS, QUIET_MS = 300_000, 600_000, 200
 _TIER = re.compile(r'class = "IntervalTier"\s+name = "([^"]*)"(.*?)(?=item \[\d+\]:|\Z)', re.S)
@@ -119,7 +119,7 @@ def aishell4(root: Path) -> list[Window]:
 def main() -> int:
     readers = {"alimeeting": alimeeting, "aishell4": aishell4}
     for corpus in sys.argv[1:]:
-        for w in readers[corpus](WORK / "data" / corpus):
+        for w in readers[corpus](DATA / corpus):
             speakers = len({s.speaker for s in w.said})
             spoken = sum(s.end_ms - s.start_ms for s in w.said) / 1000
             print(

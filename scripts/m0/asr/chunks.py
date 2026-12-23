@@ -28,7 +28,7 @@ PAUSE_MS, PAUSE_MIN_MS, PAUSE_MAX_MS, PAUSE_CUT_FROM_MS = 300, 800, 28_000, 10_0
 
 
 @cache
-def _session() -> Any:
+def session() -> Any:
     ort: Any = importlib.import_module("onnxruntime")
     ort.disable_telemetry_events()
     options = ort.SessionOptions()
@@ -47,7 +47,7 @@ def speech_probs(wav: Path) -> NDArray[np.float32]:
     probs = np.zeros(count, dtype=np.float32)
     for i in range(count):
         window = padded[i * WINDOW : (i + 1) * WINDOW + CONTEXT][None, :]
-        out, state = _session().run(None, {"input": window, "state": state, "sr": rate})
+        out, state = session().run(None, {"input": window, "state": state, "sr": rate})
         probs[i] = out[0, 0]
     return probs
 
