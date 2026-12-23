@@ -179,6 +179,16 @@ def test_a_bad_reply_is_asked_again() -> None:
     assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
 
 
+def test_the_goodbyes_at_the_end_are_read_with_what_came_before() -> None:
+    long = "這一段在談伺服器要放在新竹還是台中，兩邊的電費和頻寬都不一樣。"
+    transcript = meeting(*[("s1", long)] * 6, ("s2", "散會。"))
+    model = FakeModel()
+    write(transcript, model, limits=Limits(block_tokens=120, overlap_tokens=30))
+    with_goodbye = [asked for asked in model.requests if "散會。" in asked]
+    assert with_goodbye
+    assert all("伺服器" in asked.split("要整理的逐字稿：")[1] for asked in with_goodbye)
+
+
 def test_a_block_that_keeps_failing_is_shown_and_the_others_stay() -> None:
     transcript = meeting(
         ("s1", "第一件事，招牌換成藍色的那一款，大家都同意了。"),
