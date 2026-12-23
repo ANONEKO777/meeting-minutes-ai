@@ -61,7 +61,8 @@ const after = (parts: readonly Part[]) => parts.flatMap((p) => (p.kind === "old"
 /** `edit` on every text that a person reads in the minutes. */
 function mapTexts(m: Minutes, edit: (text: string) => string): Minutes {
   const notes = <T extends Note>(list: readonly T[]): readonly T[] => list.map((n) => ({ ...n, text: edit(n.text) }));
-  const actions = (list: Minutes["action_items"]) => notes(list).map((a) => ({ ...a, owner_text: a.owner_text === null ? null : edit(a.owner_text) }));
+  const some = (text: string | null) => (text === null ? null : edit(text));
+  const actions = (list: Minutes["action_items"]) => notes(list).map((a) => ({ ...a, owner_text: some(a.owner_text), due: some(a.due) }));
   return {
     ...m,
     summary: edit(m.summary),

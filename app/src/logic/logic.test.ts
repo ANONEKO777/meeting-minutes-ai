@@ -346,6 +346,22 @@ describe("one name corrected everywhere, and that taken back", () => {
     expect(done.minutes).toMatchObject({ summary: "冠宇負責部署", decisions: [{ text: "先問冠宇", origin: "model" }], terms: [{ text: "冠宇", count: 5 }] });
     expect(done.changes.map((c) => c.at)).toEqual([0, 22000, null, null]);
   });
+  it("keeps the summary word for word the same as the items it was put together from", () => {
+    const note = (text: string) => ({ ...minutes.decisions[0]!, text });
+    const task = { ...minutes.action_items[0]!, text: "把 API 交給冠羽", owner_text: "冠羽", due: "冠羽回來那天" };
+    const made = {
+      ...minutes,
+      summary: "這場會議談了冠羽的交接。決議：部署改由冠羽負責；先問冠羽。還沒有結論：冠羽何時回來。",
+      chapters: [{ ...minutes.chapters[0]!, title: "冠羽的交接", points: [note("冠羽下週請假")] }],
+      decisions: [note("部署改由冠羽負責"), note("先問冠羽")],
+      open_questions: [note("冠羽何時回來？")],
+      action_items: [task],
+      removed: { ...minutes.removed, action_items: [task] },
+    };
+    const right = correct({ transcript: t, minutes: made }, { from: "冠羽", to: "冠宇" });
+    expect(right.minutes).toEqual(JSON.parse(JSON.stringify(made).replaceAll("冠羽", "冠宇")));
+    expect(takeBack({ transcript: t, minutes: made }, right, { transcript: reword(t, right.lines), minutes: { ...right.minutes! } }).minutes).toEqual(made);
+  });
   it("leaves minutes without the name alone", () => expect(correct({ transcript: t, minutes }, { from: "冠羽", to: "冠宇" }).minutes).toBeNull());
   it.each([
     ["雅婷和陳雅婷", "雅婷", "陳雅婷", "陳雅婷和陳雅婷"],
