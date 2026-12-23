@@ -360,7 +360,7 @@ def install_mac(image: Path, work: Path) -> Installed:
             raise Failed(f"the disk image shows {shown}")
         run(["ditto", mount / f"{PRODUCT}.app", place])
     finally:
-        run(["hdiutil", "detach", mount])
+        run(["hdiutil", "detach", "-force", mount])
     run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", place])
     say("ok   the disk image holds the app and the Applications link, and the signature is whole")
     contents = place / "Contents"

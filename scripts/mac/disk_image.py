@@ -10,11 +10,14 @@ writes Finder's settings file (.DS_Store) itself, so every build gets the same w
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -61,19 +64,34 @@ def write_layout(out: Path, app: str) -> None:
         store["Applications"]["Iloc"] = APPLICATIONS_AT
 
 
-def hdiutil(*arguments: str | Path) -> None:
+def hdiutil(*arguments: str | Path) -> str:
     """A hosted Mac now and then refuses a call while another program still reads the files."""
     for attempt in range(1, ATTEMPTS + 1):
         done = subprocess.run(
             ["hdiutil", *arguments], capture_output=True, encoding="utf-8", errors="replace"
         )
         if done.returncode == 0:
-            return
+            return done.stdout
         said = (done.stderr or done.stdout).strip()
         print(f"hdiutil {arguments[0]}, attempt {attempt}: {said}", file=sys.stderr, flush=True)
         if "Resource busy" not in said or attempt == ATTEMPTS:
             raise RuntimeError(f"hdiutil {arguments[0]} ended with {done.returncode}: {said}")
         time.sleep(10 * attempt)
+    raise AssertionError("the last attempt returns or raises")
+
+
+@contextmanager
+def mounted(image: Path, volume: Path) -> Generator[str]:
+    """Yields the disk. Detaching goes by the disk and not by the folder: a refused detach may have
+    unmounted the folder already, and then only the disk is left for the next attempt."""
+    said = hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", volume, image)
+    match = re.search(r"/dev/disk\d+", said)
+    if match is None:
+        raise RuntimeError(f"hdiutil attach named no disk: {said}")
+    try:
+        yield match[0]
+    finally:
+        hdiutil("detach", match[0])
 
 
 def build(app: Path, out: Path) -> None:
@@ -90,13 +108,10 @@ def build(app: Path, out: Path) -> None:
         shutil.copyfile(VOLUME_ICON, stage / ".VolumeIcon.icns")
         hdiutil("create", "-ov", "-srcfolder", stage, "-volname", app.stem,
                 "-fs", "HFS+", "-format", "UDRW", writable)  # fmt: skip
-        hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", volume, writable)
-        try:
+        with mounted(writable, volume):
             # Makes Finder use .VolumeIcon.icns. `create` does not take this flag from the folder.
             subprocess.run(["SetFile", "-a", "C", volume], check=True)
             shutil.rmtree(volume / ".fseventsd", ignore_errors=True)
-        finally:
-            hdiutil("detach", volume)
         hdiutil("convert", writable, "-format", "UDZO", "-imagekey", "zlib-level=9", "-ov",
                 "-o", out)  # fmt: skip
 
