@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readCaption, readDetail, readItemId, readMinutes, readSpeakerId, readUtteranceId } from "../api/types";
 import { putCaption } from "./captions";
-import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, restoreItem, splitLine } from "./edits";
+import { addItem, citeBothHalves, citeKeptLine, cutAt, editItem, editLine, editSummary, joinLines, mergeOwner, mergeSpeakers, removeItem, renameSpeaker, restoreItem, splitLine } from "./edits";
+import { correct, marker, reword, takeBack } from "./correct";
 import { clock, fileName, nameOf, span, titleFromPath, when } from "./format";
 import { type JobState, onJobEvent } from "./job";
 import { findLines, lineAt, nextOf, pieces } from "./lines";
@@ -327,5 +328,66 @@ describe("what happens to the sound while recording", () => {
   });
   it("refuses a notice it does not know", () => {
     expect(() => readNotice({ kind: "lost", track: "mix" }, "capture_notice")).toThrow("capture_notice.track");
+  });
+});
+
+describe("one name corrected everywhere, and that taken back", () => {
+  const t = { speakers: transcript.speakers, utterances: ["請冠羽看一下", "好", "冠羽說冠羽下午有空"].map((text, i) => ({ ...transcript.utterances[i]!, text })) };
+  const term = (text: string, count: number) => ({ text, kind: "person", count, first: t.utterances[0]!.id });
+  const m = { ...editSummary(minutes, "冠羽負責部署"), terms: [term("冠羽", 3), term("冠宇", 2)], decisions: [{ ...minutes.decisions[0]!, text: "先問冠羽" }] };
+  const words = { transcript: t, minutes: m };
+  const done = correct(words, { from: "冠羽", to: "冠宇" });
+
+  it("changes every line and every text of the minutes, and counts them", () => {
+    expect(done.lines.map((l) => [l.id, l.text, l.origin])).toEqual([
+      ["u1", "請冠宇看一下", "user"],
+      ["u3", "冠宇說冠宇下午有空", "user"],
+    ]);
+    expect(done.minutes).toMatchObject({ summary: "冠宇負責部署", decisions: [{ text: "先問冠宇", origin: "model" }], terms: [{ text: "冠宇", count: 5 }] });
+    expect(done.changes.map((c) => c.at)).toEqual([0, 22000, null, null]);
+  });
+  it("keeps the summary word for word the same as the items it was put together from", () => {
+    const note = (text: string) => ({ ...minutes.decisions[0]!, text });
+    const task = { ...minutes.action_items[0]!, text: "把 API 交給冠羽", owner_text: "冠羽", due: "冠羽回來那天" };
+    const made = {
+      ...minutes,
+      summary: "這場會議談了冠羽的交接。決議：部署改由冠羽負責；先問冠羽。還沒有結論：冠羽何時回來。",
+      chapters: [{ ...minutes.chapters[0]!, title: "冠羽的交接", points: [note("冠羽下週請假")] }],
+      decisions: [note("部署改由冠羽負責"), note("先問冠羽")],
+      open_questions: [note("冠羽何時回來？")],
+      action_items: [task],
+      removed: { ...minutes.removed, action_items: [task] },
+    };
+    const right = correct({ transcript: t, minutes: made }, { from: "冠羽", to: "冠宇" });
+    expect(right.minutes).toEqual(JSON.parse(JSON.stringify(made).replaceAll("冠羽", "冠宇")));
+    expect(takeBack({ transcript: t, minutes: made }, right, { transcript: reword(t, right.lines), minutes: { ...right.minutes! } }).minutes).toEqual(made);
+  });
+  it("leaves minutes without the name alone", () => expect(correct({ transcript: t, minutes }, { from: "冠羽", to: "冠宇" }).minutes).toBeNull());
+  it.each([
+    ["雅婷和陳雅婷", "雅婷", "陳雅婷", "陳雅婷和陳雅婷"],
+    ["陳雅婷和雅婷", "陳雅婷", "雅婷", "雅婷和雅婷"],
+    ["RAPID 的 api 和API文件", "API", "Api", "RAPID 的 Api 和Api文件"],
+    ["推到 github 和 GitHub", "github", "GitHub", "推到 GitHub 和 GitHub"],
+    ["C++ 和 C", "C++", "C$&", "C$& 和 C"],
+    ["沒有", "冠羽", "", "沒有"],
+  ])("in %s, %s becomes %s", (text, from, to, wanted) => {
+    const parts = marker({ from, to })(text);
+    expect(parts.flatMap((p) => (p.kind === "old" ? [] : [p.text])).join("")).toBe(wanted);
+    expect(parts.flatMap((p) => (p.kind === "new" ? [] : [p.text])).join("")).toBe(text);
+  });
+  it("goes back to exactly what was there", () => {
+    const back = takeBack(words, done, { transcript: reword(t, done.lines), minutes: done.minutes });
+    expect(reword(reword(t, done.lines), back.lines)).toEqual(t);
+    expect(back.minutes).toEqual(m);
+  });
+  it("keeps what was changed after the correction", () => {
+    const later = { transcript: editLine(reword(t, done.lines), t.utterances[0]!.id, { text: "請大家看一下" }), minutes: editItem(done.minutes!, minutes.action_items[0]!.id, { text: "寫好文件" }) };
+    const back = takeBack(words, done, later);
+    expect(reword(later.transcript, back.lines).utterances.map((u) => [u.text, u.origin])).toEqual([
+      ["請大家看一下", "user"],
+      ["好", "model"],
+      ["冠羽說冠羽下午有空", "model"],
+    ]);
+    expect(back.minutes).toMatchObject({ summary: "冠羽負責部署", decisions: [{ text: "先問冠羽" }], action_items: [{ text: "寫好文件" }], terms: [{ text: "冠羽" }, { text: "冠宇" }] });
   });
 });

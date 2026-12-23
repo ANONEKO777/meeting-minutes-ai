@@ -174,3 +174,42 @@ def traditional(texts: Sequence[str]) -> list[str]:
     converted = _rewrite("".join(texts))
     bounds = accumulate((len(text) for text in texts), initial=0)
     return [converted[start:end] for start, end in pairwise(bounds)]
+
+
+def simplified(text: str) -> str:
+    return _converter("t2s").convert(text)
+
+
+@cache
+def _one_form(char: str) -> str:
+    return _converter("t2s").convert(_converter("s2tw").convert(char))
+
+
+def same_in_both_scripts(text: str) -> str:
+    """One spelling for all the ways to write the same characters, of the same length. For
+    comparing, not for reading."""
+    return "".join(map(_one_form, text))
+
+
+def as_written(texts: Sequence[str], names: Sequence[str]) -> list[str]:
+    """`texts`, consecutive pieces of one run of speech, with each of `names` spelled as in `names`.
+
+    A recogniser that writes Simplified leaves nothing that tells 于文彬 from 於文彬 or 林昇 from
+    林升, so `traditional` can only guess. A name is found by its characters whatever script they
+    are in. One of two characters that begins with a surname of `_BEFORE_WORD` is left alone behind
+    a character that makes a word with it: 于文 is not in 關於文件."""
+    spelled = {same_in_both_scripts(name): name for name in names}
+    if not spelled:
+        return list(texts)
+
+    def pattern(key: str) -> str:
+        makes_word = _BEFORE_WORD.get(key[0]) if len(key) == 2 else None
+        return (f"(?<![{makes_word}])" if makes_word else "") + re.escape(key)
+
+    whole = "".join(texts)
+    longest_first = sorted(spelled, key=len, reverse=True)
+    out = list(whole)
+    for found in re.finditer("|".join(map(pattern, longest_first)), same_in_both_scripts(whole)):
+        out[found.start() : found.end()] = spelled[found.group()]
+    bounds = accumulate((len(text) for text in texts), initial=0)
+    return ["".join(out[start:end]) for start, end in pairwise(bounds)]

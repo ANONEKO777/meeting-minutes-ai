@@ -47,6 +47,22 @@ def test_captions_run_the_model_of_the_transcript_in_crispasr(
     assert (files.crispasr.stem, files.family, files.gpu) == ("crispasr", family, True)
 
 
+@pytest.mark.parametrize(("hardware", "told"), [(PC, ("Jira", "钟小明")), (NO_CARD, ()), (MAC, ())])
+def test_only_a_recogniser_that_gains_from_the_names_is_told_them(
+    tmp_path: Path, hardware: Hardware, told: tuple[str, ...]
+) -> None:
+    for asset in select(hardware, REGISTRY).assets:
+        put(asset, tmp_path)
+    names = ("鍾小明", "Jira")
+
+    ports = installed_ports(finder(tmp_path, hardware), tmp_path, names)
+
+    assert (ports.terms, ports.names) == (told, names)
+    if hardware is not NO_CARD:
+        captions = caption_files(finder(tmp_path, hardware), names)
+        assert (captions.terms, captions.names) == (told, names)
+
+
 def test_a_run_without_its_models_says_which_to_download(tmp_path: Path) -> None:
     with pytest.raises(AppError) as missing:
         installed_ports(finder(tmp_path, PC), tmp_path)

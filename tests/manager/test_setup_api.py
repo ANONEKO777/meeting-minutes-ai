@@ -127,6 +127,7 @@ def test_size_licence_and_source_are_shown_before_anything_is_fetched(
     assert reply["hardware"]["gpu_name"] == "RTX 4090"
     assert reply["hardware"]["vram_bytes"] == 24564 * 2**20
     assert reply["profile"]["id"] == "largest"
+    assert reply["profile"]["uses_terms"] is True
     assert reply["profile"]["roles"]["live"] == "qwen3-asr-1.7b-q8_0"
     assert reply["folder"] == str(tmp_path / "data")
     assert len(reply["models"]) == 7

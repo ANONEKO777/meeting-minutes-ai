@@ -805,11 +805,17 @@ mark {
 .chapter h3 {
   column-gap: 15px;
 }
-.terms li button {
+.terms li {
+  display: flex;
+  align-items: center;
+}
+.terms li > button:first-child {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: 28px;
   padding: 2px 6px;
   margin-left: -6px;
@@ -818,7 +824,7 @@ mark {
   background: none;
   text-align: left;
 }
-.terms li button:hover {
+.terms li > button:first-child:hover {
   background: var(--pen-wash);
 }
 .terms .quiet {
@@ -1231,6 +1237,59 @@ mark {
   -webkit-user-select: text;
   user-select: text;
 }
+.names {
+  width: min(420px, 100%);
+  padding: 7px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--paper);
+  resize: vertical;
+}
+.names-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* What a correction changes */
+dialog:has(.changes) {
+  width: min(640px, calc(100vw - 32px));
+}
+.changes {
+  max-height: min(300px, 38vh);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.changes li {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  padding: 4px 10px 4px 0;
+  overflow-wrap: anywhere;
+}
+.changes li + li {
+  border-top: 1px solid var(--line);
+}
+.changes li > .quiet:first-child {
+  padding-right: 10px;
+  font-size: 13px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.changes li.quiet {
+  display: block;
+  padding-left: 10px;
+}
+del {
+  color: var(--red);
+}
+ins {
+  margin-left: 2px;
+  background: var(--found);
+  text-decoration: none;
+}
+
 .notes {
   white-space: pre-line;
   color: var(--ink-2);

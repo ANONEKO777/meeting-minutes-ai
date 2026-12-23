@@ -1,6 +1,6 @@
 /** `GET /api/setup`, as `backend/api/setup.py` writes it: the computer, the profile that suits it, and its models. */
 import { type JobId, readJobId } from "./types";
-import { type Read, list, number, object, oneOf, orNull, text } from "./parse";
+import { type Read, flag, list, number, object, oneOf, orNull, text } from "./parse";
 
 export interface Hardware {
   readonly gpu_name: string | null;
@@ -22,7 +22,14 @@ export interface Model {
 
 export interface Setup {
   readonly hardware: Hardware;
-  readonly profile: { readonly id: string; readonly label: string; readonly reason: string; readonly warnings: readonly string[] };
+  readonly profile: {
+    readonly id: string;
+    readonly label: string;
+    readonly reason: string;
+    readonly warnings: readonly string[];
+    /** Whether its speech model is told the person's list of names. */
+    readonly uses_terms: boolean;
+  };
   readonly models: readonly Model[];
   /** The download that is on, which goes on when the page is loaded again. */
   readonly active_download: JobId | null;
@@ -32,7 +39,7 @@ export interface Setup {
 
 export const readSetup: Read<Setup> = object<Setup>({
   hardware: object<Hardware>({ gpu_name: orNull(text), vram_bytes: orNull(number), ram_bytes: number, disk_free_bytes: number }),
-  profile: object({ id: text, label: text, reason: text, warnings: list(text) }),
+  profile: object({ id: text, label: text, reason: text, warnings: list(text), uses_terms: flag }),
   models: list(
     object<Model>({
       id: text,

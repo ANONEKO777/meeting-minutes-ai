@@ -3,8 +3,8 @@ the new one."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import TypeVar
 
 from backend.core.errors import AppError
@@ -24,6 +24,26 @@ from backend.core.model import (
 )
 
 Item = TypeVar("Item", Note, ActionItem)
+
+
+@dataclass(frozen=True, slots=True)
+class Worded:
+    """The words of one line, and whose they are."""
+
+    id: UtteranceId
+    text: str
+    origin: Origin
+
+
+@dataclass(frozen=True, slots=True)
+class Wording:
+    """A name corrected all over a meeting, or that taken back. `origin` counts as it is sent, which
+    no other change allows: taking a correction back gives a line back to the model, and minutes
+    with a corrected name are still the model's, so the next run may write them again."""
+
+    lines: tuple[Worded, ...]
+    minutes: Minutes | None
+
 
 CUT_ROUNDING_MS = 2
 """How far a cut may be from the share of its halves once other cuts of the line are joined."""
@@ -105,6 +125,21 @@ def edit_utterance(
     return replace(
         transcript,
         utterances=tuple(changed(u) if u.id == utterance_id else u for u in transcript.utterances),
+    )
+
+
+def reword(transcript: Transcript, lines: Sequence[Worded]) -> Transcript:
+    given = {line.id: line for line in lines}
+    if not given.keys() <= {u.id for u in transcript.utterances}:
+        raise _no_utterance()
+    if not all(line.text.strip() for line in lines):
+        raise AppError("empty_line", "更正之後不能有空白的句子。", status=422)
+    return replace(
+        transcript,
+        utterances=tuple(
+            replace(u, text=line.text, origin=line.origin) if (line := given.get(u.id)) else u
+            for u in transcript.utterances
+        ),
     )
 
 

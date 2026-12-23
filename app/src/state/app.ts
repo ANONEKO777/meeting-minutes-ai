@@ -4,6 +4,7 @@ import type { Setup } from "../api/setup";
 import type { MeetingId } from "../api/types";
 import { readMeetingId } from "../api/types";
 import type { Jobs } from "./jobs";
+import type { Names } from "./names";
 import type { Player } from "./player";
 import type { Recorder } from "./recorder";
 
@@ -32,6 +33,8 @@ export interface Toast {
   readonly text: string;
   readonly tone: "note" | "bad";
   readonly action?: { readonly label: string; readonly run: () => void };
+  /** Until it is closed, for a change that takes a while to look over. */
+  readonly stays?: boolean;
 }
 
 export interface AppContext {
@@ -41,6 +44,7 @@ export interface AppContext {
   readonly player: Player;
   readonly jobs: Jobs;
   readonly recorder: Recorder;
+  readonly names: Names;
   readonly toast: (t: Toast) => void;
   /** Shows what went wrong. */
   readonly fail: (e: unknown) => void;

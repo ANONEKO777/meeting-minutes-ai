@@ -284,3 +284,59 @@ def test_another_part_of_the_app_answers_behind_the_same_guard(tmp_path: Path) -
         assert (answer.status_code, answer.json()["error"]["code"]) == (404, "live_not_started")
         assert not stopped.is_set()
     assert stopped.is_set()
+
+
+def test_a_name_is_corrected_all_over_a_meeting_and_taken_back(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = put_sample(api, tmp_path)
+        before = api.detail(meeting)
+        lines = [
+            {"id": u["id"], "text": u["text"], "origin": u["origin"]}
+            for u in before["transcript"]["utterances"]
+        ]
+        minutes = before["minutes"] | {"summary": "請鍾小明處理。"}
+        corrected = [line | {"text": "請鍾小明處理。", "origin": "user"} for line in lines]
+
+        said = api.call(
+            "PUT", f"/meetings/{meeting}/wording", {"lines": corrected, "minutes": minutes}
+        )
+        after = api.detail(meeting)
+        assert after["transcript"] == said
+        assert {(u["text"], u["origin"]) for u in said["utterances"]} == {
+            ("請鍾小明處理。", "user")
+        }
+        assert after["minutes"] == minutes, "the minutes stay the model's, so a run may renew them"
+
+        api.call(
+            "PUT",
+            f"/meetings/{meeting}/wording",
+            {"lines": lines, "minutes": before["minutes"]},
+        )
+        assert api.detail(meeting) == before
+
+
+def test_a_correction_that_does_not_fit_the_meeting_changes_nothing(tmp_path: Path) -> None:
+    with running(tmp_path / "data", FakeEngines()) as api:
+        meeting = put_sample(api, tmp_path)
+        before = api.detail(meeting)
+        first = before["transcript"]["utterances"][0]["id"]
+        minutes = before["minutes"] | {"summary": "別的摘要"}
+        for line, answer in (
+            ({"id": "gone", "text": "好", "origin": "user"}, (404, "utterance_not_found")),
+            ({"id": first, "text": " ", "origin": "user"}, (422, "empty_line")),
+            ({"id": first, "text": "好"}, (422, "invalid_request")),
+        ):
+            body = {"lines": [line], "minutes": minutes}
+            assert api.error("PUT", f"/meetings/{meeting}/wording", body) == answer
+        assert api.detail(meeting) == before
+
+
+def test_a_meeting_that_is_being_processed_takes_no_correction(tmp_path: Path) -> None:
+    engines = FakeEngines(block="asr mix")
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.imported(tmp_path)
+        api.call("POST", f"/meetings/{meeting}/process")
+        assert engines.blocked.wait(10)
+        body: dict[str, Any] = {"lines": [], "minutes": None}
+        assert api.error("PUT", f"/meetings/{meeting}/wording", body) == (409, "meeting_busy")
+        engines.release.set()

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -24,6 +24,8 @@ from backend.core.model import (
     Transcript,
 )
 from backend.core.store import Source
+
+T = TypeVar("T")
 
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20_000)]
@@ -244,16 +246,24 @@ def router(services: Services) -> APIRouter:
                 store.update_minutes(meeting_id, lambda _: cited)
             return codec.to_json(store.update_transcript(meeting_id, lambda _: whole))
 
+    @routes.put("/{meeting_id}/wording")
+    def write_wording(meeting_id: str, data: Annotated[bytes, Depends(_raw)]) -> Any:
+        store.folder(meeting_id)
+        idle(meeting_id)
+        new = _parsed(edits.Wording, data)
+        with store.locked():
+            said = edit_transcript(meeting_id, lambda old: edits.reword(old, new.lines))
+            minutes, transcript = new.minutes, store.transcript(meeting_id)
+            if minutes is not None and transcript is not None:
+                kept = edits.grounded(minutes, transcript)
+                store.update_minutes(meeting_id, lambda _: kept)
+            return said
+
     @routes.put("/{meeting_id}/minutes")
     def write_minutes(meeting_id: str, data: Annotated[bytes, Depends(_raw)]) -> Any:
         store.folder(meeting_id)
         idle(meeting_id)
-        try:
-            new = codec.parse(Minutes, data)
-        except ValueError as exc:
-            raise AppError(
-                "invalid_request", f"會議紀錄的格式不正確（{codec.explain(exc)}）。", status=422
-            ) from exc
+        new = _parsed(Minutes, data)
         transcript = store.transcript(meeting_id)
         if transcript is None:
             raise _no_transcript()
@@ -279,6 +289,15 @@ def router(services: Services) -> APIRouter:
         )
 
     return routes
+
+
+def _parsed(shape: type[T], data: bytes) -> T:
+    try:
+        return codec.parse(shape, data)
+    except ValueError as exc:
+        raise AppError(
+            "invalid_request", f"會議內容的格式不正確（{codec.explain(exc)}）。", status=422
+        ) from exc
 
 
 def _no_transcript() -> AppError:

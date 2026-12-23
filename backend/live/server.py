@@ -46,11 +46,23 @@ class EngineLost(Exception):
 
 
 def crispasr_command(
-    binary: Path, model: Path, *, family: Family = "qwen3", gpu: bool = True
+    binary: Path,
+    model: Path,
+    *,
+    family: Family = "qwen3",
+    gpu: bool = True,
+    terms: Sequence[str] = (),
 ) -> list[str]:
+    """`terms` stay the same until the program ends. The server takes them only here: `prompt` of a
+    request is for whisper alone, and `hotwords` puts an English sentence around them that nobody
+    measured."""
     # `-l auto` would download a language model and add its time to every piece.
     command = [str(binary), "--server", "--backend", family, "-m", str(model), "-l", "zh"]
-    return command if gpu else [*command, "--gpu-backend", "cpu"]
+    if not gpu:
+        command += ["--gpu-backend", "cpu"]
+    if terms:
+        command += ["--context", ",".join(terms)]
+    return command
 
 
 class SpeechServer:

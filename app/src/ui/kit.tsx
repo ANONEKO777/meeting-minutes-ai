@@ -334,14 +334,15 @@ const TOAST_MS = 6000;
 
 export function ToastHost({ toast, onClose }: { readonly toast: (Toast & { readonly key: number }) | null; readonly onClose: () => void }) {
   const key = toast?.key;
-  const stays = toast?.tone === "bad";
+  const bad = toast?.tone === "bad";
+  const stays = bad || toast?.stays === true;
   useEffect(() => {
     if (key === undefined || stays) return;
     const timer = window.setTimeout(onClose, TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [key, stays, onClose]);
   return (
-    <div className="toasts" role={stays ? "alert" : "status"}>
+    <div className="toasts" role={bad ? "alert" : "status"}>
       {toast && (
         <div className={`toast toast-${toast.tone}`} key={toast.key}>
           <span>{toast.text}</span>

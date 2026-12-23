@@ -20,14 +20,21 @@ class LiveFiles:
     """silero_vad.onnx"""
     family: Family = "qwen3"
     gpu: bool = True
+    terms: tuple[str, ...] = ()
+    """What the program is told to listen for."""
+    names: tuple[str, ...] = ()
+    """How the captions spell them."""
 
 
 def installed_ears(files: LiveFiles) -> Ears:
     if not all(path.is_file() for path in (files.crispasr, files.asr_model, files.vad_model)):
         raise AppError("live_not_installed", "即時字幕需要的模型還沒有下載，請先到設定下載。")
     network = load_vad(files.vad_model)
-    command = crispasr_command(files.crispasr, files.asr_model, family=files.family, gpu=files.gpu)
-    return Ears(SpeechServer(command, files.asr_model), lambda: silero(network))
+    command = crispasr_command(
+        files.crispasr, files.asr_model, family=files.family, gpu=files.gpu, terms=files.terms
+    )
+    server = SpeechServer(command, files.asr_model)
+    return Ears(server, lambda: silero(network), files.names, files.terms)
 
 
 class LiveCaptions:

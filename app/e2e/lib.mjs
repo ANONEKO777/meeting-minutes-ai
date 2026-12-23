@@ -162,6 +162,7 @@ export async function startMock() {
     captureFails: () => post("capture-failed"),
     captureNotice: (notice) => post("capture-notice", notice),
     saved: async () => (await fetch(`http://127.0.0.1:${port}/dev/saved`)).json(),
+    terms: async () => (await fetch(`http://127.0.0.1:${port}/dev/terms`)).json(),
     record: async (id) => (await (await fetch(`http://127.0.0.1:${port}/dev/meetings`)).json())[id],
     close: () => {
       server.closeAllConnections();
