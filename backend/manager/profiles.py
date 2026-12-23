@@ -5,7 +5,7 @@ GPU memory of each model, with where the figure comes from:
 
 - whisper large-v3-turbo about 2.3 GB, Qwen3-ASR with its aligner about 7.2 GB: measured with CUDA
   on Windows by speech-subtitle-ai (docs/m0-report.md, docs/ZH-ASR-DECISION.md).
-- Qwen3.5 9B about 5.7 GB and Qwen3.8 27B about 15 GB, with 8192 tokens of context: measured with
+- Qwen3.5 9B 5,890 MiB and Qwen3.8 27B 15,030 MiB, with 8192 tokens of context: measured with
   CUDA on Windows (docs/m0/minutes.md).
 - The same models on Metal and Vulkan: nobody measured them. The CUDA figures are assumed.
 
