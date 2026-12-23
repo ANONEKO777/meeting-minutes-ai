@@ -5,9 +5,11 @@ would be written twice, once as the user's. `EchoRemover` learns how the compute
 at the microphone and subtracts it. It is a partitioned-block frequency-domain Kalman filter
 (Enzner and Vary 2006, Kuech 2014), which goes on learning while the user speaks.
 
-What it leaves of an echo is quiet, but in a quiet room the voice detector still hears speech in it.
-So where the rest is far below the echo that was taken out, it is silenced. A user that much weaker
-than the loudspeaker could not be understood anyway. The measurements are in `docs/m0/echo.md`.
+What it leaves of an echo is some 15 dB weaker, and when nobody else speaks the voice detector still
+hears speech in that. Where the rest is far below the echo that was taken out, it is silenced. A
+user that much weaker than the loudspeaker could not be understood anyway. In a recording the tones
+that are no louder than such a remainder are turned down first, which sets the user further apart
+from it. The measurements are in `docs/m0/echo.md`.
 """
 
 from __future__ import annotations
@@ -32,8 +34,11 @@ _LEAST_PATH = 1e-2
 _FOLLOW_CLOCK = 0.05
 _MOST_TURN = 0.1
 """Samples a block, 200 ppm."""
-_FAR_BELOW = 0.03
-"""Of the power of the echo, 15 dB below it."""
+_REMAINS = 10**-1.2
+"""How much of an echo's power is taken to be left of it, somewhat more than is usual."""
+_LEAST_GAIN = 0.03
+_FAR_BELOW = 10**-1.8
+"""Of the power of the echo."""
 _AROUND = 12
 """How many blocks before and after count for that, 0.4 s each, so that a weak sound inside a word
 is judged with the rest of the word."""
@@ -47,7 +52,7 @@ off or hold the very same sound."""
 
 SETTINGS_KEY = (
     f"echo2|{BLOCK}|{_PARTS}|{_KEEPS}|{_FIRST_DOUBT}|{_LEAST_PATH}|{_FOLLOW_CLOCK}|{_MOST_TURN}"
-    f"|{_FAR_BELOW}|{_AROUND}|{PIECE}|{AHEAD}"
+    f"|{_REMAINS}|{_LEAST_GAIN}|{_FAR_BELOW}|{_AROUND}|{PIECE}|{AHEAD}"
 )
 _TINY = 1e-6
 _FULL_SCALE = 32768
@@ -65,6 +70,10 @@ def _sound(spectrum: Spectrum) -> Sound:
 
 def _loudness(samples: Samples) -> Sound:
     return np.asarray(samples / np.float32(_FULL_SCALE), np.float32)
+
+
+def _samples(sound: Sound) -> Samples:
+    return np.clip(np.rint(sound * _FULL_SCALE), -_FULL_SCALE, _FULL_SCALE - 1).astype(np.int16)
 
 
 def _power(spectrum: Spectrum) -> Sound:
@@ -143,7 +152,7 @@ class EchoRemover:
             return mic
         heard, played = self._hear(mic, system)
         rest = _quietest(mic, [heard - _echo(self._filter, heard, played)])
-        return self._silence_echoes(mic, rest, after=0)
+        return self._silence_echoes(rest, _loudness(mic) - _loudness(rest), after=0)
 
     def remove_recorded(self, mic: Samples, system: Samples) -> Samples:
         """The same for a piece that need not be used at once. It is gone over a second time from
@@ -155,7 +164,8 @@ class EchoRemover:
         back.turn_round()
         backward = _echo(back, heard[::-1], played[::-1])[::-1]
         rest = _quietest(mic, [heard - forward, heard - backward])
-        return self._silence_echoes(mic, rest, after=_AROUND)
+        echo = _loudness(mic) - _loudness(rest)
+        return self._silence_echoes(_turn_down(rest, echo), echo, after=_AROUND)
 
     def _hear(self, mic: Samples, system: Samples) -> tuple[Sound, Spectrum]:
         """The blocks of the microphone, and for each the computer's sound of that block and of
@@ -166,16 +176,35 @@ class EchoRemover:
         played = sliding_window_view(spectra, _PARTS, axis=0)[..., ::-1]
         return _loudness(mic).reshape(-1, BLOCK), played.transpose(0, 2, 1)
 
-    def _silence_echoes(self, mic: Samples, rest: Samples, *, after: int) -> Samples:
+    def _silence_echoes(self, rest: Samples, echo: Sound, *, after: int) -> Samples:
         """`rest` without the blocks where next to nothing is left beside the echo, judged with
         `_AROUND` blocks before each and `after` blocks behind it."""
-        left = _loudness(rest)
-        powers = np.stack([_block_power(left), _block_power(_loudness(mic) - left)])
+        powers = np.stack([_block_power(_loudness(rest)), _block_power(echo)])
         powers = np.concatenate([self._powers, powers], axis=1)
         self._powers = powers[:, -_AROUND:]
         padded = np.pad(powers, ((0, 0), (0, after)))
-        left, echo = sliding_window_view(padded, _AROUND + 1 + after, axis=1).sum(axis=2)
-        return np.where(np.repeat(left < _FAR_BELOW * echo, BLOCK), np.int16(0), rest)
+        left, taken = sliding_window_view(padded, _AROUND + 1 + after, axis=1).sum(axis=2)
+        return np.where(np.repeat(left < _FAR_BELOW * taken, BLOCK), np.int16(0), rest)
+
+
+def _turn_down(rest: Samples, echo: Sound) -> Samples:
+    """`rest` with each tone the weaker the closer it is to what is usually left of `echo`."""
+    window = np.sqrt(np.hanning(2 * BLOCK + 1)[:-1]).astype(np.float32)
+
+    def spectra(sound: Sound) -> Spectrum:
+        """Of every two blocks that follow each other, with silence around the whole."""
+        spans = sliding_window_view(np.pad(sound, BLOCK), 2 * BLOCK)[::BLOCK]
+        return _spectrum(np.asarray(spans * window, np.float32))
+
+    def steady(power: Sound) -> Sound:
+        around = np.pad(power, ((1, 1), (0, 0)))
+        return np.asarray((around[:-2] + 2 * power + around[2:]) / 4, np.float32)
+
+    left = spectra(_loudness(rest))
+    share = steady(_power(spectra(echo))) / (steady(_power(left)) + _TINY)
+    turned = _sound(left * np.clip(1 - _REMAINS * share, _LEAST_GAIN, 1)) * window
+    joined = turned[:-1, BLOCK:] + turned[1:, :BLOCK]
+    return _samples(np.asarray(joined.ravel(), np.float32))
 
 
 def _block_power(sound: Sound) -> Sound:
@@ -197,6 +226,6 @@ def _quietest(mic: Samples, rests: list[Sound]) -> Samples:
     for rest in rests:
         power = _block_power(rest)
         better = power < least
-        blocks[better] = np.clip(np.rint(rest[better] * _FULL_SCALE), -_FULL_SCALE, _FULL_SCALE - 1)
+        blocks[better] = _samples(rest[better])
         least = np.minimum(least, power)
     return blocks.ravel()

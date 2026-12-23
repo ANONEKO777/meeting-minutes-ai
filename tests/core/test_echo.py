@@ -90,17 +90,18 @@ def test_a_clock_that_is_off_is_followed() -> None:
 
 def test_without_any_sound_of_the_computer_nothing_changes() -> None:
     mic = pcm(talk(10, who=2, level=60))
-    clean = cleaned(mic, np.zeros_like(mic))
-    assert np.array_equal(clean, mic[: len(clean)])
+    for clean in (cleaned(mic, np.zeros_like(mic)), cleaned_whole(mic, np.zeros_like(mic))):
+        assert np.array_equal(clean, mic[: len(clean)])
 
 
 def test_with_a_headset_every_word_stays() -> None:
     user = np.concatenate([talk(30, who=2), silence(10), talk(20, who=3, level=300)])
-    clean = cleaned(pcm(user), pcm(talk(60, who=1)))
-    for start in range(0, 30, 5):
-        assert kept(clean, user, start, start + 5) > 0.99
-    for start in range(40, 60, 5):
-        assert kept(clean, user, start, start + 5) > 0.97
+    others = pcm(talk(60, who=1))
+    for clean in (cleaned(pcm(user), others), cleaned_whole(pcm(user), others)):
+        for start in range(0, 30, 5):
+            assert kept(clean, user, start, start + 5) > 0.99
+        for start in range(40, 60, 5):
+            assert kept(clean, user, start, start + 5) > 0.97
 
 
 def test_the_size_of_the_pieces_does_not_matter() -> None:
