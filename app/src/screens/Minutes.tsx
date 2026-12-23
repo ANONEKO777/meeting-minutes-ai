@@ -1,7 +1,7 @@
-import { type ReactNode, useMemo, useState } from "react";
-import { BookPlus, MoreHorizontal, PenLine, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
+import { type MouseEvent, type ReactNode, useMemo, useState } from "react";
+import { BookPlus, Gavel, ListTodo, MoreHorizontal, PenLine, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { ACTION_STATUSES, type ActionItem, type ActionStatus, type Minutes, type Note, type Transcript, type Utterance, readItemId } from "../api/types";
-import { type Place, addItem, editAction, editItem, editSummary, removeItem, restoreItem } from "../logic/edits";
+import { type Place, type Settled, addItem, editAction, editItem, editSummary, removeItem, restoreItem, turnBack, turnItem } from "../logic/edits";
 import { clock, nameOf, speakerName } from "../logic/format";
 import { lineAt } from "../logic/lines";
 import { useApp } from "../state/app";
@@ -10,7 +10,14 @@ import { Button, Editable, Empty, IconButton, TextEditor, cx, openMenu } from ".
 import type { Editing } from "./Meeting";
 import { useNames } from "./Names";
 
+const TURN: Readonly<Record<Settled, { readonly name: string; readonly icon: ReactNode }>> = {
+  decisions: { name: "決議", icon: <Gavel size={15} /> },
+  action_items: { name: "待辦", icon: <ListTodo size={15} /> },
+};
 const STATUS: Readonly<Record<ActionStatus, string>> = { open: "未完成", done: "已完成", cancelled: "取消" };
+
+/** Draws one item: its times, its text with `more` under it, and `tools` before the delete button. */
+type Row = (note: Note, parts?: { readonly more?: ReactNode; readonly className?: string; readonly tools?: ReactNode }) => ReactNode;
 
 interface Props {
   readonly minutes: Minutes;
@@ -36,18 +43,33 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
     });
     // Whatever was changed after the delete stays.
     const undo = () => editing.minutes((m) => (before && m === after ? before : restoreItem(m, note.id, transcript)));
-    toast({ text: `已刪除「${note.text.slice(0, 16)}${note.text.length > 16 ? "…" : ""}」。`, tone: "note", action: { label: "復原", run: undo } });
+    toast({ text: `已刪除「${short(note.text)}」。`, tone: "note", action: { label: "復原", run: undo } });
   };
-  const row = (note: Note, more?: ReactNode, className?: string) => (
+  const turn = (note: Note | ActionItem, to: Settled) => {
+    let before: Minutes | undefined;
+    editing.minutes((m) => turnItem((before = m), note.id, to, transcript));
+    const undo = () => editing.undoMinutes((m) => (before ? turnBack(m, note.id, before, transcript) : m));
+    const lost = "due" in note && (note.owner !== null || note.owner_text !== null || note.due !== null);
+    toast({ text: `已把「${short(note.text)}」改成${TURN[to].name}。${lost ? "負責人和期限不會保留。" : ""}`, tone: "note", action: { label: "復原", run: undo } });
+  };
+  const turnButton = (note: Note, to: Settled) => (
+    <IconButton label={`改成${TURN[to].name}`} className="item-tool" disabled={locked} onClick={() => turn(note, to)}>
+      {TURN[to].icon}
+    </IconButton>
+  );
+  const row: Row = (note, { more, className, tools } = {}) => (
     <li key={note.id} className={cx("item", className)} data-testid={`item-${note.id}`}>
       <Sources lines={note.evidence.flatMap((e) => byId.get(e) ?? [])} transcript={transcript} />
       <div className="item-body">
         <Editable label="內容" value={note.text} locked={locked} onSave={(text) => (text === "" ? remove(note) : editing.minutes((m) => editItem(m, note.id, { text })))} />
         {more}
       </div>
-      <IconButton label="刪除" className="item-delete" disabled={locked} onClick={() => remove(note)}>
-        <Trash2 size={15} />
-      </IconButton>
+      <span className="item-tools">
+        {tools}
+        <IconButton label="刪除" className="item-tool" disabled={locked} onClick={() => remove(note)}>
+          <Trash2 size={15} />
+        </IconButton>
+      </span>
     </li>
   );
   const adding = (place: Place, label: string) => <Add label={label} place={place} transcript={transcript} editing={editing} />;
@@ -61,7 +83,7 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
   };
 
   const { gaps } = minutes;
-  const nothing = gaps.length === 0 && minutes.summary === "" && minutes.decisions.length + minutes.action_items.length + minutes.chapters.length + minutes.open_questions.length === 0;
+  const nothing = gaps.length === 0 && minutes.summary === "" && minutes.decisions.length + minutes.action_items.length + minutes.chapters.length + minutes.open_questions.length + minutes.proposals.length === 0;
   return (
     <div className="minutes">
       <article className="minutes-main">
@@ -105,12 +127,20 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
         </section>
         <section id="m-decisions">
           <h2>決議</h2>
-          <ul>{minutes.decisions.map((d) => row(d))}</ul>
+          <ul>{minutes.decisions.map((d) => row(d, { tools: turnButton(d, "action_items") }))}</ul>
           {adding({ list: "decisions" }, "加一項決議")}
+          {minutes.proposals.length > 0 && (
+            <p className="hint">
+              決議可能漏列。
+              <button type="button" className="link" onClick={() => document.getElementById("m-proposals")?.scrollIntoView({ block: "start" })}>
+                看 {minutes.proposals.length} 項沒看到決定的提議
+              </button>
+            </p>
+          )}
         </section>
         <section id="m-actions">
           <h2>待辦</h2>
-          <ul>{minutes.action_items.map((a) => row(a, <ActionFields item={a} transcript={transcript} editing={editing} />, `action-${a.status}`))}</ul>
+          <ul>{minutes.action_items.map((a) => row(a, { more: <ActionFields item={a} transcript={transcript} editing={editing} />, className: `action-${a.status}`, tools: turnButton(a, "decisions") }))}</ul>
           {adding({ list: "action_items" }, "加一項待辦")}
         </section>
         <section id="m-questions">
@@ -118,6 +148,7 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
           <ul>{minutes.open_questions.map((q) => row(q))}</ul>
           {adding({ list: "open_questions" }, "加一個問題")}
         </section>
+        <Proposals notes={minutes.proposals} locked={locked} onTurn={turn} row={row} />
         <section id="m-chapters">
           <h2>討論重點</h2>
           {minutes.chapters.map((c) => (
@@ -160,6 +191,49 @@ export function MinutesTab({ minutes, transcript, editing, onSearch, onRead, onR
   );
 }
 
+const short = (text: string) => (text.length > 16 ? `${text.slice(0, 16)}…` : text);
+
+const PROPOSALS_SHOWN = 4;
+
+/** What somebody proposed and the model did not see settled. Many of these were agreed on, so each is one press away from the list it belongs to. */
+function Proposals({ notes, locked, onTurn, row }: {
+  readonly notes: readonly Note[];
+  readonly locked: boolean;
+  readonly onTurn: (note: Note, to: Settled) => void;
+  readonly row: Row;
+}) {
+  const [all, setAll] = useState(false);
+  if (notes.length === 0) return null;
+  const more = notes.length - PROPOSALS_SHOWN;
+  const press = (e: MouseEvent<HTMLElement>, note: Note, to: Settled) => {
+    // The row goes away. The next one takes the focus, so that a person can go through the list with the keyboard.
+    const item = e.currentTarget.closest("li");
+    (item?.nextElementSibling ?? item?.previousElementSibling)?.querySelector<HTMLElement>(`[data-turn=${to}]`)?.focus();
+    onTurn(note, to);
+  };
+  const buttons = (note: Note) =>
+    (["decisions", "action_items"] as const).map((to) => (
+      <Button key={to} className="turn" data-turn={to} disabled={locked} onClick={(e) => press(e, note, to)} aria-label={`改成${TURN[to].name}：${note.text}`}>
+        {TURN[to].icon}
+        {TURN[to].name}
+      </Button>
+    ));
+  return (
+    <section id="m-proposals">
+      <h2>
+        有人提議，沒看到決定<span className="quiet">　{notes.length} 項</span>
+      </h2>
+      <p className="hint">有些其實已經決定，只是模型沒看出來。按左邊的時間聽原話，確定的話，按右邊改成決議或待辦。</p>
+      <ul>{(all ? notes : notes.slice(0, PROPOSALS_SHOWN)).map((n) => row(n, { tools: buttons(n) }))}</ul>
+      {more > 0 && (
+        <Button look="quiet" className="add" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? `只看前 ${PROPOSALS_SHOWN} 項` : `看其他 ${more} 項`}
+        </Button>
+      )}
+    </section>
+  );
+}
+
 /** What the next run leaves out, so that a person can see it and take it back. */
 function Deleted({ minutes, transcript, editing }: { readonly minutes: Minutes; readonly transcript: Transcript; readonly editing: Editing }) {
   const byId = useMemo(() => new Map(transcript.utterances.map((u) => [u.id, u])), [transcript]);
@@ -168,6 +242,7 @@ function Deleted({ minutes, transcript, editing }: { readonly minutes: Minutes; 
     ["決議", removed.decisions],
     ["待辦", removed.action_items],
     ["問題", removed.open_questions],
+    ["提議", removed.proposals],
     // Without a chapter there is no place to put one back.
     ["重點", minutes.chapters.length > 0 ? removed.points : []],
   ];
