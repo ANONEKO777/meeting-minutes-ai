@@ -131,7 +131,9 @@ quote 照抄取消的那句話，text 寫被取消的是什麼。沒有就留空
 _TASKS_TASK = """任務：找出這一段的待辦，也就是會後要有人去做的事，依時間順序列出。
 
 action_items：從第一行看到最後一行，每當有人答應或被指派去做一件事，就寫一項。
-一個人做一件事是一項，同一件事不要重複寫，一件工作的幾個步驟也寫成一項。照這個順序寫：
+一個人做一件事是一項，同一件事不要重複寫。
+只是在說道理、提醒大家小心、問別人情況、說明現況的話不是待辦，不要寫進來。
+照這個順序寫：
 quote 照抄答應或指派的那一句話，evidence 寫那句話和相關發言的行號，
 outcome 寫這句話是誰說的、要誰去做、那個人怎麼回答，再選 status：
 - 「本人答應」：負責的人說自己或自己的部門會去做，或被點名後說好。
@@ -204,7 +206,7 @@ def _decisions_schema(count: int) -> dict[str, Any]:
 def _tasks_schema(count: int) -> dict[str, Any]:
     return _object(
         action_items=_rows(
-            15,
+            20,
             quote=_TEXT,
             evidence=_evidence(count),
             outcome=_TEXT,
