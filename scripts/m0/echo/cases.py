@@ -85,11 +85,13 @@ class Quiet:
 
 COPIES = {f"copy {ms} ms": ms for ms in (0, 10, 50)}
 """The microphone track is the computer's track that much later, without a room or any noise."""
+_DELAY_MS = {
+    **{(-15, True): 10, (-5, True): 50, (5, True): 250},
+    **{(-15, False): 50, (-5, False): 250, (5, False): 10},
+}
 QUIET = {
-    f"{user} {db:+} dB {ms} ms {'noise' if noise else 'still'}": Quiet(user, db, ms, noise)
-    for user, noise, db, ms in product(
-        ("silent", "seldom"), (True, False), (-15, -5, 5), (10, 50, 250)
-    )
+    f"{user} {db:+} {ms}ms {'noise' if noise else 'still'}": Quiet(user, db, ms, noise)
+    for user, ((db, noise), ms) in product(("silent", "seldom"), _DELAY_MS.items())
 }
 """`noise` is that of the room, `still` is without any."""
 NAMES = tuple(

@@ -39,22 +39,9 @@ from backend.engines.crispasr import CrispAsr
 
 ALONE = "voice alone"
 WAYS = (ALONE, "untouched", "filter", "full")
-DELAY_MS = {
-    **{(-15, True): 10, (-5, True): 50, (5, True): 250},
-    **{(-15, False): 50, (-5, False): 250, (5, False): 10},
-}
-"""One delay for each loudness and noise, so that each delay is heard with both noises."""
-CHOSEN = {
-    **{one: one for one in ("headset", "speaker-15", "speaker-5", "speaker+5", "switched-on")},
-    **{
-        name: f"{quiet.user} {quiet.db:+} {'noise' if quiet.noise else 'still'}"
-        for name, quiet in QUIET.items()
-        if quiet.delay_ms == DELAY_MS[quiet.db, quiet.noise]
-    },
-    **dict.fromkeys(COPIES, "copy"),
-}
-"""The condition, and the row of the table that it is added to."""
-WITH_ALONE = [one for one, row in CHOSEN.items() if row in ("speaker-5", "seldom -5 noise")]
+CHOSEN = ("headset", "speaker-15", "speaker-5", "speaker+5", "switched-on", *QUIET, *COPIES)
+WITH_ALONE = ("speaker-5", "seldom -5 50ms noise")
+"""The voice alone is the same at every loudness."""
 MEETINGS = tuple(name for name in NAMES if name not in TUNING)
 NEAR_MS = 1000
 LENGTH_MS = LENGTH_S * 1000
@@ -83,7 +70,7 @@ def agreeing(said: Sequence[Said], written: Sequence[AsrSegment]) -> tuple[int, 
 
 @dataclass(frozen=True, slots=True)
 class Input:
-    row: str
+    condition: str
     way: str
     mine: tuple[Said, ...]
     others: tuple[Said, ...]
@@ -98,7 +85,7 @@ def heard(job: tuple[Path, str, str]) -> list[tuple[Input, Pcm, list[Span]]]:
     if condition in WITH_ALONE:
         tracks[ALONE] = pcm(case.user)
     return [
-        (Input(CHOSEN[condition], way, case.mine, case.others), tracks[way], speech(vad, sound))
+        (Input(condition, way, case.mine, case.others), tracks[way], speech(vad, sound))
         for way, sound in tracks.items()
         if way in WAYS
     ]
@@ -150,16 +137,16 @@ def main() -> None:
         count = sum(len(plain(s.text)) for s in here)
         numbers = (*agreeing(one.mine, here), *agreeing(one.others, here), count)
         for i, value in enumerate(numbers):
-            totals[one.row, one.way][i] += value
-        totals[one.row, one.way][5] += LENGTH_S // 60
+            totals[one.condition, one.way][i] += value
+        totals[one.condition, one.way][5] += LENGTH_S // 60
 
     def share(part: int, whole: int) -> str:
         return f"{part / whole:8.1%}" if whole else f"{'-':>8}"
 
-    print(f"{'':30}{'user':>8}{'others':>8}{'extra':>8}")
-    for (row, way), (user, said, doubled, theirs, count, minutes) in totals.items():
+    print(f"{'':34}{'user':>8}{'others':>8}{'extra':>8}")
+    for (condition, way), (user, said, doubled, theirs, count, minutes) in totals.items():
         extra = (count - user - doubled) / minutes
-        print(f"{row:18} {way:11}{share(user, said)}{share(doubled, theirs)}{extra:8.1f}")
+        print(f"{condition:22} {way:11}{share(user, said)}{share(doubled, theirs)}{extra:8.1f}")
 
 
 if __name__ == "__main__":

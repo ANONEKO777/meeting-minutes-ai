@@ -28,6 +28,7 @@ from cases import CONDITIONS, COPIES, NAMES, QUIET, RATE, TUNING, Audio, make
 from numpy.typing import NDArray
 
 from backend.core import echo
+from backend.core.audio import without_echo
 from backend.core.echo import BLOCK, EchoRemover
 from backend.core.model import Span
 from backend.core.vad import SileroVad
@@ -50,8 +51,19 @@ def ways(mic: Pcm, system: Pcm) -> dict[str, Pcm]:
         "untouched": mic,
         "filter": filtered,
         "live": EchoRemover().remove(mic, system),
-        "full": EchoRemover().remove_recorded(mic, system),
+        "full": full(mic, system),
     }
+
+
+def full(mic: Pcm, system: Pcm) -> Pcm:
+    with TemporaryDirectory() as folder:
+        tracks = Path(folder) / "mic.pcm", Path(folder) / "system.pcm"
+        for path, sound in zip(tracks, (mic, system), strict=True):
+            path.write_bytes(sound.tobytes())
+        wav = Path(folder) / "mic.wav"
+        without_echo(*tracks, wav)
+        with wave.open(str(wav), "rb") as reader:
+            return np.frombuffer(reader.readframes(len(mic)), dtype="<i2").astype(np.int16)
 
 
 def write_wav(wav: Path, sounds: Iterable[Pcm]) -> None:
@@ -103,16 +115,6 @@ def measure(job: tuple[Path, str, str]) -> dict[str, NDArray[np.int64]]:
     return out
 
 
-def rows() -> dict[str, list[str]]:
-    """The conditions that are added up in each row of the table."""
-    out = {condition: [condition] for condition in (*CONDITIONS, *COPIES)}
-    for name, quiet in QUIET.items():
-        about = f"{quiet.user}, {'noise' if quiet.noise else 'still'}"
-        out.setdefault(f"{about}, {quiet.db:+} dB", []).append(name)
-        out.setdefault(f"{about}, {quiet.delay_ms} ms", []).append(name)
-    return out
-
-
 def main() -> None:
     model = Path(sys.argv[1])
     held_out = [name for name in NAMES if name not in TUNING]
@@ -123,14 +125,14 @@ def main() -> None:
     for title, names in (("tuning", TUNING), ("held out", held_out)):
         print(f"\n{title}: left s/min | lost % while others speak, alone")
         print(f"{'':22}", *(f"{way:>18}" for way in WAYS))
-        for row, added in rows().items():
+        for condition in conditions:
             cells: list[str] = []
             for way in WAYS:
-                n = np.sum([results[name, one][way] for name in names for one in added], axis=0)
+                n = np.sum([results[name, condition][way] for name in names], axis=0)
                 left = 60 * n[0] / max(n[1], 1)
                 lost, alone = 100 * n[2] / max(n[3], 1), 100 * n[4] / max(n[5], 1)
                 cells.append(f"{left:5.1f} |{lost:5.1f} {alone:4.1f}")
-            print(f"{row:22}", *(f"{cell:>18}" for cell in cells))
+            print(f"{condition:22}", *(f"{cell:>18}" for cell in cells))
 
 
 if __name__ == "__main__":

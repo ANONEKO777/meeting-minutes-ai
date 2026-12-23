@@ -40,10 +40,14 @@ is judged with the rest of the word."""
 PIECE = 4096 * BLOCK
 """131 s, how much of a recording to give `remove_recorded` at once. A loudspeaker that is switched
 on late in a piece is learnt from only what is left of the piece."""
+AHEAD = 160
+"""Samples, 10 ms, that the computer's track of a recording is given ahead of the microphone. The
+filter only looks back, so it needs an echo that comes later, also when the two tracks are a little
+off or hold the very same sound."""
 
 SETTINGS_KEY = (
     f"echo2|{BLOCK}|{_PARTS}|{_KEEPS}|{_FIRST_DOUBT}|{_LEAST_PATH}|{_FOLLOW_CLOCK}|{_MOST_TURN}"
-    f"|{_FAR_BELOW}|{_AROUND}|{PIECE}"
+    f"|{_FAR_BELOW}|{_AROUND}|{PIECE}|{AHEAD}"
 )
 _TINY = 1e-6
 _FULL_SCALE = 32768

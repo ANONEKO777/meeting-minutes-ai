@@ -241,6 +241,22 @@ def test_the_microphone_is_recognised_without_what_it_heard_of_the_computer(
         assert np.array_equal(played, system + mic)
 
 
+def test_nothing_is_left_of_the_computer_also_when_the_tracks_are_5_ms_off(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.default_rng(1)
+    loud = np.repeat(rng.choice([0.0, 0.3, 1.0], 200), 2400)
+    colour = 0.85 ** np.arange(60)
+    system = (np.convolve(rng.normal(size=len(loud)), colour)[: len(loud)] * loud * 1500).astype(
+        "<i2"
+    )
+    engines = two_track_engines()
+    with running(tmp_path / "data", engines) as api:
+        meeting = api.recorded(system[80:].tobytes(), system.tobytes())
+        assert api.process(meeting)[0] == "done"
+        assert not engines.heard[Track.MIC].any()
+
+
 def test_a_microphone_track_longer_than_the_computer_sound_keeps_its_end(tmp_path: Path) -> None:
     engines = two_track_engines()
     with running(tmp_path / "data", engines) as api:
