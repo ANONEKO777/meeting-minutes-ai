@@ -27,7 +27,7 @@ from backend.core.model import (
 from backend.core.ports import Cancelled
 from backend.llm.client import Chat, LlmError, ReplyError
 from backend.llm.server import LlamaServer, LlamaSetup
-from backend.minutes.blocks import Block, Names, cut
+from backend.minutes.blocks import Block, cut
 from backend.minutes.compose import group, summarize
 from backend.minutes.extract import (
     Decided,
@@ -40,6 +40,7 @@ from backend.minutes.extract import (
     read_tasks,
 )
 from backend.minutes.figures import figures
+from backend.minutes.firm import SecondLook
 from backend.minutes.merge import (
     Decision,
     Judge,
@@ -56,6 +57,8 @@ Item = TypeVar("Item", Note, ActionItem)
 
 _STEPS_AFTER_BLOCKS = 3
 _REPLACING = "（取代先前的「"
+_PROPOSED = "有人提議："
+_OPENING = re.compile("^(?:建議|決定|決議|考慮|提議|確定|確認)")
 _BEFORE = re.compile("(?:之前|以前|前)$")
 """「下週五」 and 「下週五之前」 are one deadline."""
 
@@ -113,7 +116,7 @@ def write_minutes(
             raise Cancelled
 
     try:
-        reading = _read_all(chat, blocks, Names(transcript.speakers), step)
+        reading = _read_all(chat, blocks, Timeline(transcript), step)
         return _Assembly(transcript, chat, keep, step).minutes(reading)
     except LlmError as exc:
         log.error("the language model stopped answering: %s", exc)
@@ -122,11 +125,13 @@ def write_minutes(
 
 @dataclass(slots=True)
 class _Reading:
-    """What all blocks gave. `failed` holds the blocks that miss a part."""
+    """What all blocks gave. `proposed` was brought up and not settled, and `failed` holds the
+    blocks that miss a part."""
 
     notes: list[Notes] = field(default_factory=list[Notes])
     decided: list[Decided] = field(default_factory=list[Decided])
     tasks: list[FoundTask] = field(default_factory=list[FoundTask])
+    proposed: Sequence[Found] = ()
     failed: list[Block] = field(default_factory=list[Block])
 
     def add(self, part: Callable[[], None], block: Block) -> bool:
@@ -141,14 +146,15 @@ class _Reading:
 
 
 def _read_all(
-    chat: Chat, blocks: Sequence[Block], names: Names, step: Callable[[], None]
+    chat: Chat, blocks: Sequence[Block], timeline: Timeline, step: Callable[[], None]
 ) -> _Reading:
-    reading = _Reading()
+    names, look = timeline.names, SecondLook(chat, timeline)
+    reading = _Reading(proposed=look.proposed)
     useful = False
     for block in blocks:
         parts: tuple[Callable[[], None], ...] = (
-            lambda b=block: reading.decided.append(read_decisions(chat, b, names)),
-            lambda b=block: reading.tasks.extend(read_tasks(chat, b, names)),
+            lambda b=block: reading.decided.append(look.decisions(read_decisions(chat, b, names))),
+            lambda b=block: reading.tasks.extend(look.tasks(read_tasks(chat, b, names))),
             lambda b=block: reading.notes.append(read_notes(chat, b, names)),
         )
         useful |= any([reading.add(part, block) for part in parts])
@@ -214,10 +220,16 @@ class _Assembly:
 
     def minutes(self, reading: _Reading) -> Minutes:
         decided, tasks = settle(reading.decided, reading.tasks, self._judge, self._timeline)
-        questions = _distinct([item for each in reading.notes for item in each.questions])
+        questions = [item for each in reading.notes for item in each.questions]
+        hand = self._hand
+        written = [
+            Found(each.text, each.evidence) for each in (*hand.decisions, *hand.action_items)
+        ]
+        settled = [*(each.found for each in decided), *tasks, *written]
+        questions += self._still_open(reading.proposed, settled)
+        questions = _distinct(questions)
         self._step()
 
-        hand = self._hand
         ids = hand.fresh_ids()
         decisions = [
             Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
@@ -236,15 +248,23 @@ class _Assembly:
         ]
         gone = hand.removed
         left = self._left
+        gone_proposals = _proposals(gone.open_questions)
         decisions = self._not_removed(decisions, gone.decisions, left.decisions)
-        decisions = self._not_moved(decisions, gone.action_items, left.decisions)
+        moved = (*gone.action_items, *gone_proposals)
+        decisions = self._not_moved(decisions, moved, left.decisions)
         decisions = [*hand.decisions, *decisions]
         action_items = self._not_removed(action_items, gone.action_items, left.action_items)
-        action_items = self._not_moved(action_items, gone.decisions, left.action_items)
+        moved = (*gone.decisions, *gone_proposals)
+        action_items = self._not_moved(action_items, moved, left.action_items)
         action_items = [*hand.action_items, *action_items]
+        open_questions = self._not_removed(open_questions, gone.open_questions, left.open_questions)
+        proposals = _proposals(open_questions)
+        moved = (*gone.decisions, *gone.action_items)
+        shown = self._not_moved(proposals, moved, _proposals(left.open_questions))
+        away = {each.id for each in proposals} - {each.id for each in shown}
         open_questions = [
             *hand.open_questions,
-            *self._not_removed(open_questions, gone.open_questions, left.open_questions),
+            *(each for each in open_questions if each.id not in away),
         ]
         decisions.sort(key=self._place)
         action_items.sort(key=self._place)
@@ -270,6 +290,18 @@ class _Assembly:
             gone,
             tuple(Span(block.start_ms, block.end_ms) for block in reading.failed),
         )
+
+    def _still_open(self, proposed: Sequence[Found], settled: Sequence[Found]) -> list[Found]:
+        """What was proposed and not settled at another place of the meeting. It goes with the open
+        questions, because the team still has to answer it."""
+        return [
+            replace(item, text=f"{_PROPOSED}{_OPENING.sub('', item.text)}")
+            for item in proposed
+            if all(
+                self._judge.compared(item, each) is Relation.OTHER
+                for each in candidates(item, settled)
+            )
+        ]
 
     def _place(self, item: Note | ActionItem) -> int:
         return self._timeline.first(item.evidence)
@@ -322,9 +354,9 @@ class _Assembly:
         removed: Sequence[Note | ActionItem],
         left: Sequence[Item],
     ) -> list[Item]:
-        """`items` without those the person deleted from the other list: the model may call one
-        matter a decision in one run and a task in the next. When it was in both lists, the person
-        deleted only one of the two, and the other is among those `left`."""
+        """`items` without those the person deleted from another list: the model may call one
+        matter a decision in one run, and a task or a proposal in the next. When it was in both
+        lists, the person deleted only one of the two, and the other is among those `left`."""
 
         def moved(item: Item) -> bool:
             new = Found(item.text, item.evidence)
@@ -448,6 +480,15 @@ def _action_item(item_id: ItemId, task: FoundTask) -> ActionItem:
         task.evidence,
         Origin.MODEL,
     )
+
+
+def _proposals(questions: Sequence[Note]) -> list[Note]:
+    """Those of the open questions that are proposals, in the words a decision would have."""
+    return [
+        replace(each, text=each.text.removeprefix(_PROPOSED))
+        for each in questions
+        if each.text.startswith(_PROPOSED)
+    ]
 
 
 def _due(item: Note | ActionItem) -> str | None:

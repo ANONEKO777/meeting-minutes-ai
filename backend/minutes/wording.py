@@ -17,7 +17,7 @@ _TAIWAN_WORDS = {
     # 項目 is also Taiwan's word for one of a list, as in 檢查項目, so only a project is changed.
     rf"(?<=[本該此])項目|(?<=[這整]個)項目|項目(?={_PROJECT})": "專案",
     "視頻(?=會議|通話)": "視訊",
-    "視頻": "影片",
+    "(?<!巡)視頻(?!率)": "影片",
     "音頻": "音訊",
     "軟件": "軟體",
     "硬件": "硬體",

@@ -97,7 +97,8 @@ class FakeModel:
     `notes` each block gets one topic that points at its last line. `chosen` answers which items go
     into the summary of a meeting with many, and `kind` what a matter in both lists is. `taken_back`
     answers whether the talk takes an earlier matter back, and `change` names what a relation
-    changed, which else is the whole text."""
+    changed, which else is the whole text. `stage` answers how far the meeting went with an item,
+    and which words settled it."""
 
     def __init__(
         self,
@@ -108,11 +109,12 @@ class FakeModel:
         kind: str = "待辦",
         taken_back: bool = True,
         change: tuple[str, str] | None = None,
+        stage: Callable[[str], tuple[str, str]] = lambda item: ("說定了", "就這樣決定了"),
     ) -> None:
         self._decisions, self._tasks = list(matters), list(matters)
         self._notes = list(notes)
         self._relation, self._chosen, self._kind = relation, chosen, kind
-        self._taken_back, self._change = taken_back, change
+        self._taken_back, self._change, self._stage = taken_back, change, stage
         self.requests: list[str] = []
 
     def __call__(
@@ -140,6 +142,9 @@ class FakeModel:
             old, new = self._change or (earlier, later)
             relation = self._relation(earlier, later)
             answer = {"why": "", "relation": relation, "old": old, "new": new}
+        elif "stage" in parts:
+            stage, quote = self._stage(re.findall(r"^這件事：(.*)$", asked, re.MULTILINE)[0])
+            answer = {"quote": quote, "stage": stage}
         elif "answer" in parts:
             answer = {"quote": "", "answer": "推翻" if self._taken_back else "沒有推翻"}
         elif "kind" in parts:

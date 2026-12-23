@@ -24,6 +24,8 @@ DECISIONS_TOKENS = 3600
 TASKS_TOKENS = 3600
 _AGREED = "拍板"
 _TAKEN = ("本人答應", "主持人指派")
+_UNDECIDED = "還沒決定"
+_DOUBTED = ("只是建議", "平常的做法")
 _TERM_KINDS = {"人名": "person", "組織": "organization", "產品": "product", "術語": "term"}
 _LONGEST_TERM = 24
 _QUOTED = 0.6
@@ -68,10 +70,21 @@ class Notes:
 
 @dataclass(frozen=True, slots=True)
 class Decided:
-    """What a block settles, and what it takes back of something settled before."""
+    """What a block settles, and what it takes back of something settled before. `doubted` is what
+    the model called a suggestion or a habit, and `undecided` what was left for later."""
 
     decisions: tuple[Found, ...]
     withdrawn: tuple[Found, ...]
+    doubted: tuple[Found, ...] = ()
+    undecided: tuple[Found, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Tasks:
+    """What somebody takes on, and what the model called a suggestion or a habit."""
+
+    taken: tuple[FoundTask, ...]
+    doubted: tuple[FoundTask, ...] = ()
 
 
 _SYSTEM = """你是細心的會議紀錄員，使用台灣的繁體中文和台灣用語。
@@ -101,9 +114,12 @@ _DECISIONS_TASK = """任務：找出這一段的決議，依時間順序列出�
 
 decisions：大家對「怎麼做」的結論，例如選哪一個、日期、金額、做或不做、保留或取消。
 一項只寫一件事。先說好、後來又改掉的事，只寫最後的版本，quote 也抄最後的那一句。照這個順序寫：
-quote 照抄拍板的那一句話，evidence 寫那句話和相關發言的行號，outcome 寫最後的結果，再選 status：
-- 「拍板」：有人做了結論。
-- 「還沒決定」：只是提議，或說之後再決定。
+quote 照抄拍板的那一句話，evidence 寫那句話和相關發言的行號，
+outcome 寫誰提出、別人怎麼回應、最後的結果，再選 status：
+- 「拍板」：主持人或負責的人說要這樣做，或有人提出後別人同意。
+- 「還沒決定」：說之後再決定，或大家意見不同。
+- 「只是建議」：說「可以」「最好」「希望」「是不是」，但負責的人沒有說要這樣做，別人也沒有同意。
+- 「平常的做法」：在說做事、待客的道理，或提醒大家盡責、小心、做好本來的工作。
 - 「被否決」：提出後被拒絕。
 - 「只是派工作」：內容是某人要去做某件事。
 - 「只是報告」：說明現況、數字或目標，沒有做選擇。
@@ -115,11 +131,16 @@ quote 照抄取消的那句話，text 寫被取消的是什麼。沒有就留空
 _TASKS_TASK = """任務：找出這一段的待辦，也就是會後要有人去做的事，依時間順序列出。
 
 action_items：從第一行看到最後一行，每當有人答應或被指派去做一件事，就寫一項。
-一個人做一件事是一項，同一件事不要重複寫。照這個順序寫：
+一個人做一件事是一項，同一件事不要重複寫，一件工作的幾個步驟也寫成一項。照這個順序寫：
 quote 照抄答應或指派的那一句話，evidence 寫那句話和相關發言的行號，
-outcome 寫被點名的人怎麼回答、最後是誰要做，再選 status：
-- 「本人答應」：負責的人自己說要做，或被點名後說好。
-- 「主持人指派」：指派給某人，那個人沒有拒絕，或不在場。
+outcome 寫這句話是誰說的、要誰去做、那個人怎麼回答，再選 status：
+- 「本人答應」：負責的人說自己或自己的部門會去做，或被點名後說好。
+- 「主持人指派」：主持人或主管交代某個人、某部門或某種職務的人去做，例如「總機要記下來電」
+  「你回去把報表改好」。那個人沒有拒絕，或不在場。
+- 「只是建議」：說「可以」「最好」「希望」「是不是」，覺得別人可以做，
+  但不是自己要做，也不是主管在交代。
+- 「平常的做法」：在說做事、待客的道理，或提醒大家盡責、小心、做好本來的工作。
+- 「只是發問」：在問別人情況，或舉例可以問客人什麼。
 - 「推掉」：被問的人說沒辦法、沒空。如果改由別人做，別人要另外寫一項。
 - 「開玩笑」：說笑、誇張、不可能真的去做的事，例如「那我乾脆睡公司好了」「好啊，棉被你自己帶」。
 - 「沒人接」：沒有人答應。
@@ -162,7 +183,16 @@ def _notes_schema(count: int) -> dict[str, Any]:
 
 def _decisions_schema(count: int) -> dict[str, Any]:
     evidence = _evidence(count)
-    status = {"enum": [_AGREED, "還沒決定", "被否決", "只是派工作", "只是報告"]}
+    status = {
+        "enum": [
+            _AGREED,
+            _UNDECIDED,
+            *_DOUBTED,
+            "被否決",
+            "只是派工作",
+            "只是報告",
+        ]
+    }
     return _object(
         decisions=_rows(
             15, quote=_TEXT, evidence=evidence, outcome=_TEXT, status=status, text=_TEXT
@@ -178,7 +208,7 @@ def _tasks_schema(count: int) -> dict[str, Any]:
             quote=_TEXT,
             evidence=_evidence(count),
             outcome=_TEXT,
-            status={"enum": [*_TAKEN, "推掉", "開玩笑", "沒人接"]},
+            status={"enum": [*_TAKEN, *_DOUBTED, "只是發問", "推掉", "開玩笑", "沒人接"]},
             owner=_MAYBE,
             due=_MAYBE,
             text=_TEXT,
@@ -236,16 +266,25 @@ class _Reader:
 
     def decided(self, reply: str) -> Decided:
         def read(doc: dict[str, Any]) -> Decided:
-            return Decided(
-                tuple(self._items(r for r in doc["decisions"] if r["status"] == _AGREED)),
-                tuple(self._items(doc["withdrawn"])),
-            )
+            def of(*statuses: str) -> tuple[Found, ...]:
+                return tuple(self._items(r for r in doc["decisions"] if r["status"] in statuses))
+
+            withdrawn = tuple(self._items(doc["withdrawn"]))
+            return Decided(of(_AGREED), withdrawn, of(*_DOUBTED), of(_UNDECIDED))
 
         return _parsed(reply, read)
 
-    def tasks(self, reply: str) -> tuple[FoundTask, ...]:
+    def tasks(self, reply: str) -> Tasks:
         """A small model can fall into a loop and list the same tasks again and again."""
-        return tuple(dict.fromkeys(_parsed(reply, lambda doc: self._tasks(doc["action_items"]))))
+
+        def read(doc: dict[str, Any]) -> Tasks:
+            def of(*statuses: str) -> tuple[FoundTask, ...]:
+                rows = (row for row in doc["action_items"] if row["status"] in statuses)
+                return tuple(dict.fromkeys(self._tasks(rows)))
+
+            return Tasks(of(*_TAKEN), of(*_DOUBTED))
+
+        return _parsed(reply, read)
 
     def _text(self, value: str) -> str:
         """A model likes to work out the day of the week, and gets it wrong."""
@@ -332,7 +371,7 @@ class _Reader:
     def _tasks(self, rows: Any) -> list[FoundTask]:
         found: list[FoundTask] = []
         for row in rows:
-            if row["status"] not in _TAKEN or not (lines := self._support(row)):
+            if not (lines := self._support(row)):
                 continue
             owner, owner_text = self._owner(row["owner"], lines)
             found.append(
@@ -404,7 +443,7 @@ def read_decisions(chat: Chat, block: Block, names: Names) -> Decided:
     )
 
 
-def read_tasks(chat: Chat, block: Block, names: Names) -> tuple[FoundTask, ...]:
+def read_tasks(chat: Chat, block: Block, names: Names) -> Tasks:
     """Raises `ReplyError` when no reply was usable."""
     return ask(
         chat,

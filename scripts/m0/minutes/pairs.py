@@ -32,6 +32,7 @@ from backend.core.model import Transcript, UtteranceId
 from backend.llm.client import Chat, ReplyError
 from backend.minutes.blocks import Names, cut
 from backend.minutes.extract import Decided, Found, FoundTask, read_decisions, read_tasks
+from backend.minutes.firm import SecondLook
 from backend.minutes.merge import Judge, Relation, settle
 from backend.minutes.timeline import Timeline
 from backend.minutes.writer import Limits
@@ -75,15 +76,16 @@ def transcript(name: str) -> Transcript:
 
 def read(chat: Chat, said: Transcript) -> tuple[list[Decided], list[FoundTask]]:
     names, limits = Names(said.speakers), Limits()
+    look = SecondLook(chat, Timeline(said))
     decided: list[Decided] = []
     tasks: list[FoundTask] = []
     for block in cut(said, limits.block_tokens, limits.overlap_tokens):
         try:
-            decided.append(read_decisions(chat, block, names))
+            decided.append(look.decisions(read_decisions(chat, block, names)))
         except ReplyError:
             print("  a block without decisions")
         try:
-            tasks.extend(read_tasks(chat, block, names))
+            tasks.extend(look.tasks(read_tasks(chat, block, names)))
         except ReplyError:
             print("  a block without tasks")
     return decided, tasks
