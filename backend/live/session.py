@@ -18,9 +18,10 @@ from typing import Protocol
 
 from backend.core.errors import AppError
 from backend.core.model import LiveCaption, MeetingId, Track
+from backend.core.vad import SpeechScore
 from backend.core.zh_script import traditional
 from backend.live.audio import Samples
-from backend.live.segmenter import Segmenter, SpeechScore, Stretch
+from backend.live.segmenter import Segmenter, Stretch
 from backend.live.server import EngineLost
 from backend.live.tail import TracksTail
 

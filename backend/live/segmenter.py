@@ -4,19 +4,15 @@ Pure: samples and a speech score go in, stretches come out. It reads no file, cl
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import NDArray
 
+from backend.core.vad import WINDOW_SAMPLES, SpeechScore
 from backend.live.audio import SAMPLES_PER_MS, Samples
 
-FRAME_SAMPLES = 512
+FRAME_SAMPLES = WINDOW_SAMPLES
 FRAME_MS = FRAME_SAMPLES // SAMPLES_PER_MS
-
-SpeechScore = Callable[[NDArray[np.float32]], float]
-"""How likely one frame of `FRAME_SAMPLES` is speech, 0 to 1. Called once per frame, in order."""
 
 
 @dataclass(frozen=True, slots=True)
