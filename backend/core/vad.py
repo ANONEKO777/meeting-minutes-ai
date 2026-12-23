@@ -1,13 +1,25 @@
-"""Where there is speech, by silero-vad through onnxruntime on the CPU."""
+"""Where there is speech, by silero-vad through onnxruntime on the CPU.
+
+silero-vad is nearly deaf to a voice far from the microphone. So it also listens to louder copies
+of the sound, and the surest answer counts. Noise does not become speech by that: it scores next
+to nothing at any level. What does go wrong is a copy so loud that it clips, so a copy does not
+count while the sound is loud already. Nobody has to know how loud the recording is, and a cough
+or a slammed door changes only the second after it.
+
+On the microphone the copies would also hear what is left of the computer's sound. So they do not
+count there while the computer plays.
+"""
 
 from __future__ import annotations
 
 import threading
 import wave
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from itertools import chain, repeat
 from pathlib import Path
-from typing import cast
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -30,9 +42,55 @@ LONGEST_MS = 28_000
 """What an engine takes in one piece."""
 _CUT_FROM_MS = 10_000
 _READ_WINDOWS = 512
-SETTINGS_KEY = f"silero|{START_AT}|{STOP_BELOW}|{MIN_SPEECH_MS}|{PAUSE_MS}|{PAD_MS}|{LONGEST_MS}"
+RAISED_DB = (12, 24)
+"""How much louder the copies are."""
+LOUDEST_DB = -10
+"""A copy counts while its loudest frame of the last `_LOUD_FRAMES` is below this."""
+QUIET_PLAYED_DB = -50
+"""What the computer plays is silence below this."""
+_LOUD_FRAMES = 1000 // FRAME_MS
+SETTINGS_KEY = (
+    f"silero2|{RAISED_DB}|{LOUDEST_DB}|{QUIET_PLAYED_DB}|{START_AT}|{STOP_BELOW}"
+    f"|{MIN_SPEECH_MS}|{PAUSE_MS}|{PAD_MS}|{LONGEST_MS}"
+)
 
 Probs = NDArray[np.float32]
+Sound = NDArray[np.float32]
+SpeechScore = Callable[[Sound, Sound], float]
+"""How likely one frame of `WINDOW_SAMPLES` is speech, 0 to 1. Called once per frame, in order. The
+second sound is what the computer played meanwhile, for the microphone, or else silence."""
+
+
+def load(model: Path) -> Any:
+    """The network keeps nothing between calls, so tracks can share it."""
+    return open_session(model, threads=1, damaged="語音偵測模型損壞，請到設定重新下載。")
+
+
+def _level(frame: Sound) -> float:
+    return float(np.sqrt(np.mean(frame**2)))
+
+
+def speech_score(network: Any) -> SpeechScore:
+    """A score for one track, which remembers what came before on that track."""
+    gains = np.array([1.0, *(10 ** (db / 20) for db in RAISED_DB)], dtype=np.float32)[:, None]
+    loudest = 10 ** (LOUDEST_DB / 20) / gains[:, 0]
+    loudest[0] = np.inf
+    state = np.zeros((2, len(gains), 128), dtype=np.float32)
+    rate = np.array(SAMPLE_RATE, dtype=np.int64)
+    before = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
+    levels: deque[tuple[float, float]] = deque(maxlen=_LOUD_FRAMES)
+
+    def score(frame: Sound, played: Sound) -> float:
+        nonlocal state, before
+        copies = np.clip(np.concatenate([before, frame]) * gains, -1.0, 1.0)
+        out, state = network.run(None, {"input": copies, "state": state, "sr": rate})
+        before = frame[-CONTEXT_SAMPLES:]
+        levels.append((_level(frame), _level(played)))
+        loud, loud_played = map(max, zip(*levels, strict=True))
+        copies_count = loud_played < 10 ** (QUIET_PLAYED_DB / 20)
+        return float(out[loud <= loudest, 0].max() if copies_count else out[0, 0])
+
+    return score
 
 
 def speech_spans(probs: Probs, total_ms: int) -> list[Span]:
@@ -65,37 +123,39 @@ def speech_spans(probs: Probs, total_ms: int) -> list[Span]:
     return spans
 
 
+def _frames(wav: Path) -> Iterator[Sound]:
+    """The last one is filled up with silence."""
+    with wave.open(str(wav), "rb") as reader:
+        while raw := reader.readframes(WINDOW_SAMPLES * _READ_WINDOWS):
+            samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            yield from np.pad(samples, (0, -len(samples) % WINDOW_SAMPLES)).reshape(
+                -1, WINDOW_SAMPLES
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class SileroVad:
     model: Path
 
     def speech(
-        self, wav: Path, *, progress: Callable[[float], None], cancel: threading.Event
+        self,
+        wav: Path,
+        *,
+        played: Path | None = None,
+        progress: Callable[[float], None],
+        cancel: threading.Event,
     ) -> list[Span]:
-        session = open_session(
-            self.model, threads=1, damaged="語音偵測模型損壞，請到設定重新下載。"
-        )
-        state = np.zeros((2, 1, 128), dtype=np.float32)
-        rate = np.array(SAMPLE_RATE, dtype=np.int64)
-        context = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
+        """`played` is the track of the computer's sound, when `wav` is the microphone's."""
+        score = speech_score(load(self.model))
         probs: list[float] = []
         with wave.open(str(wav), "rb") as reader:
             total = reader.getnframes()
-            while raw := reader.readframes(WINDOW_SAMPLES * _READ_WINDOWS):
+        silence = np.zeros(WINDOW_SAMPLES, dtype=np.float32)
+        others = chain(_frames(played) if played else (), repeat(silence))
+        for frame, other in zip(_frames(wav), others, strict=False):
+            if len(probs) % _READ_WINDOWS == 0:
                 if cancel.is_set():
                     raise Cancelled
-                samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-                windows = -(-len(samples) // WINDOW_SAMPLES)
-                padded = np.zeros(windows * WINDOW_SAMPLES, dtype=np.float32)
-                padded[: len(samples)] = samples
-                buffer = np.concatenate([context, padded])
-                for at in range(0, windows * WINDOW_SAMPLES, WINDOW_SAMPLES):
-                    window = buffer[at : at + CONTEXT_SAMPLES + WINDOW_SAMPLES][None, :]
-                    out, state = cast(
-                        "tuple[Probs, Probs]",
-                        session.run(None, {"input": window, "state": state, "sr": rate}),
-                    )
-                    probs.append(float(out[0, 0]))
-                context = buffer[-CONTEXT_SAMPLES:]
                 progress(min(1.0, len(probs) * WINDOW_SAMPLES / max(1, total)))
+            probs.append(score(frame, other))
         return speech_spans(np.array(probs, dtype=np.float32), total * 1000 // SAMPLE_RATE)

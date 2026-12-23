@@ -22,6 +22,6 @@ def silence(ms: int) -> Samples:
     return np.zeros(ms * SAMPLES_PER_MS, dtype=np.int16)
 
 
-def loudness(frame: NDArray[np.float32]) -> float:
+def loudness(frame: NDArray[np.float32], _played: NDArray[np.float32]) -> float:
     """Speech above a level of 3277, and in between the louder the likelier."""
     return min(1.0, float(np.abs(frame).mean()) * 10)

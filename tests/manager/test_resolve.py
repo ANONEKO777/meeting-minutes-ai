@@ -16,6 +16,7 @@ from backend.manager.resolve import resolve
 
 PC = Hardware(Platform.WIN_X64, Gpu("RTX 4090", 24564, "596.36"), 65536)
 MAC = Hardware(Platform.MACOS_ARM64, Gpu("Apple M3", 16384, None), 16384)
+SMALL_MAC = Hardware(Platform.MACOS_ARM64, Gpu("Apple M1", 8192, None), 8192)
 NO_CARD = Hardware(Platform.LINUX_X64, None, 32768)
 LIBRARY = "cudart64_12.dll"
 
@@ -110,18 +111,18 @@ def test_a_mac_finds_the_whisper_program_inside_the_app_and_captions_use_crispas
     data, bundle = tmp_path / "data", tmp_path / "bundle"
     put(REGISTRY.model("whisper-large-v3-turbo"), data)
     folders = Folders(data, bundle=bundle)
-    assert failure(Role.RECOGNIZER, folders, MAC).code == "app_incomplete"
+    assert failure(Role.RECOGNIZER, folders, SMALL_MAC).code == "app_incomplete"
 
     program = bundle / "runtimes/whispercpp-b5454-macos-metal/whisper-cli"
     program.parent.mkdir(parents=True)
     program.touch()
 
-    recognizer = resolve(Role.RECOGNIZER, folders, hardware=MAC, registry=REGISTRY)
+    recognizer = resolve(Role.RECOGNIZER, folders, hardware=SMALL_MAC, registry=REGISTRY)
     assert (recognizer.program, recognizer.device) == (program, Device.METAL)
-    assert "CrispASR" in failure(Role.LIVE, folders, MAC).message
+    assert "CrispASR" in failure(Role.LIVE, folders, SMALL_MAC).message
 
 
 def test_a_job_this_computer_cannot_do_is_told_from_a_missing_download(tmp_path: Path) -> None:
     folders = Folders(tmp_path)
     assert failure(Role.LIVE, folders, NO_CARD).code == "live_unavailable"
-    assert failure(Role.ALIGNER, folders, MAC).code == "aligner_unavailable"
+    assert failure(Role.ALIGNER, folders, SMALL_MAC).code == "aligner_unavailable"

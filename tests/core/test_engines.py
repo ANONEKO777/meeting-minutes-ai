@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +13,14 @@ from backend.core import vad
 from backend.core.errors import AppError
 from backend.core.model import AsrSegment, Span, Step, Track
 from backend.core.ports import Cancelled
+from backend.core.terms import recited
 from backend.engines import paths
 from backend.engines.chunks import grouped
 from backend.engines.crispasr import CrispAsr
-from backend.engines.program import Heard, SpeechProgram
+from backend.engines.program import Desk, Heard, SpeechProgram
 from backend.engines.settings import CrispAsrFiles, EngineSettings, build_ports
 from backend.engines.whispercpp import WhisperCpp
+from tests.core.fake_engine import NAMES
 from tests.core.support import wait_for, write_wav
 
 
@@ -93,29 +95,64 @@ def test_cancel_ends_the_program_and_removes_the_pieces(
     assert list(work.iterdir()) == []
 
 
-def word(text: str, start: int, end: int) -> dict[str, Any]:
-    return {"text": text, "offsets": {"from": start, "to": end}}
+class FakeCrispAsr(CrispAsr):
+    """The real engine, with `fake_engine.py` as the program."""
+
+    def __init__(self, says: str) -> None:
+        program = Path(sys.executable)
+        super().__init__(program, program, program)
+        self.first = [str(Path(__file__).with_name("fake_engine.py")), says]
+
+    def run(
+        self, desk: Desk, arguments: Sequence[str], audio_ms: int, on_line: Callable[[str], None]
+    ) -> None:
+        super().run(desk, [*self.first, *arguments], audio_ms, on_line)
 
 
-def crisp(text: str, words: list[dict[str, Any]]) -> list[Heard]:
-    item = {"text": text, "offsets": {"from": 0, "to": 9000}, "words": words}
-    nowhere = Path("none")
-    return CrispAsr(nowhere, nowhere, nowhere).parse({"transcription": [item]})
-
-
-def test_qwen_text_is_cut_into_clauses_with_the_times_of_the_aligner() -> None:
-    words = [word("先", 100, 200), word("用", 200, 400), word("Docker", 400, 900)]
-    words += [word("試，", 900, 1200), word("好", 1300, 1500), word("嗎", 3000, 3200)]
-    assert crisp("先用 Docker 試，好嗎", words) == [
-        Heard(100, 1200, "先用 Docker 試，"),
-        Heard(1300, 1500, "好"),
-        Heard(3000, 3200, "嗎"),
+def test_qwen_text_is_cut_into_clauses_with_the_times_of_the_aligner(tmp_path: Path) -> None:
+    wav = write_wav(tmp_path / "a.wav", 60_000)
+    spans = [Span(1000, 5000), Span(20_000, 24_000)]
+    made, seen = run(FakeCrispAsr("clauses"), wav, spans)
+    # The fake aligner gives each character 100 ms and stops for a second before the last one.
+    assert made == [
+        AsrSegment(1000, 2000, "先用 Docker 試，", Track.MIC),
+        AsrSegment(2000, 2100, "好", Track.MIC),
+        AsrSegment(3100, 3200, "嗎", Track.MIC),
+        AsrSegment(20_000, 21_000, "先用 Docker 試，", Track.MIC),
+        AsrSegment(21_000, 21_100, "好", Track.MIC),
+        AsrSegment(22_100, 22_200, "嗎", Track.MIC),
     ]
+    assert seen == sorted(seen)
+    assert seen[-1] == 1.0
 
 
-def test_qwen_text_the_aligner_disagrees_with_is_kept_whole() -> None:
-    assert crisp("先用試試", [word("別的", 0, 100)]) == [Heard(0, 9000, "先用試試")]
-    assert crisp("先用試試", []) == [Heard(0, 9000, "先用試試")]
+@pytest.mark.parametrize("says", ["other-words", "no-times"])
+def test_qwen_text_without_times_is_kept_whole(tmp_path: Path, says: str) -> None:
+    wav = write_wav(tmp_path / "a.wav", 9000)
+    made, _ = run(FakeCrispAsr(says), wav, [Span(1000, 5000)])
+    assert made == [AsrSegment(1000, 5000, "先用試試", Track.MIC)]
+
+
+@pytest.mark.parametrize(
+    ("says", "expected"), [("loops", ["對"] * 2), ("always-loops", ["對" * 500])]
+)
+def test_a_piece_in_which_the_model_repeats_itself_is_heard_again_in_halves(
+    tmp_path: Path, says: str, expected: list[str]
+) -> None:
+    wav = write_wav(tmp_path / "a.wav", 30_000)
+    made, _ = run(FakeCrispAsr(says), wav, [Span(0, 9000), Span(10_000, 20_000)])
+    assert [segment.text for segment in made] == expected
+    assert (made[0].start_ms, made[-1].end_ms) == (0, 20_000)
+
+
+def test_names_read_back_on_a_short_noise_are_still_known_after_it_is_heard_again(
+    tmp_path: Path,
+) -> None:
+    wav = write_wav(tmp_path / "a.wav", 9000)
+    made, _ = run(FakeCrispAsr("recites"), wav, [Span(0, 3000)])
+    texts = [segment.text for segment in made]
+    assert len(texts) == 2
+    assert recited(texts, NAMES) == [True, True]
 
 
 def test_nearby_speech_is_heard_together_and_long_pauses_are_left_out() -> None:

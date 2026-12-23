@@ -19,9 +19,10 @@ from typing import Protocol
 from backend.core.errors import AppError
 from backend.core.model import LiveCaption, MeetingId, Track
 from backend.core.terms import recited
+from backend.core.vad import SpeechScore
 from backend.core.zh_script import as_written, traditional
 from backend.live.audio import Samples
-from backend.live.segmenter import Segmenter, SpeechScore, Stretch
+from backend.live.segmenter import Segmenter, Stretch
 from backend.live.server import EngineLost
 from backend.live.tail import TracksTail
 
@@ -189,10 +190,11 @@ class LiveSession:
 
     def _read(self, stopping: bool) -> bool:
         added = self._recorded.read()
-        more = any(map(len, added.values()))
+        more = any(len(samples) for samples, _ in added.values())
         for track, cutter in self._cutters.items():
-            if len(added[track]):
-                stretches = cutter.feed(added[track])
+            samples, played = added[track]
+            if len(samples):
+                stretches = cutter.feed(samples, played)
             else:
                 stretches = cutter.flush() if stopping and not more else []
             for stretch in stretches:

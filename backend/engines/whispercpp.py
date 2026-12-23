@@ -8,6 +8,10 @@ from backend.engines.program import Heard, SpeechProgram
 
 
 class WhisperCpp(SpeechProgram):
+    """It is not told the terms. On Windows it reads `--prompt` in the system code page, so a
+    Chinese list arrives garbled. A list that did arrive made the rest of a meeting worse
+    (`docs/m0/asr.md`, section 7)."""
+
     def __init__(self, program: Path, model: Path, *, cpu: bool = False) -> None:
         super().__init__(program, model, cpu=cpu)
 
@@ -15,8 +19,6 @@ class WhisperCpp(SpeechProgram):
         command = ["-m", *models, "-l", "zh", "-pp", "-oj"]
         if self.cpu:
             command.append("-ng")
-        if terms:
-            command += ["--prompt", "、".join(terms)]
         return command
 
     def finished(self, line: str) -> bool:

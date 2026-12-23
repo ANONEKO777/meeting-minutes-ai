@@ -62,7 +62,12 @@ _PCM = {Track.MIC: "mic.pcm", Track.SYSTEM: "system.pcm"}
 
 class Vad(Protocol):
     def speech(
-        self, wav: Path, *, progress: Callable[[float], None], cancel: threading.Event
+        self,
+        wav: Path,
+        *,
+        played: Path | None = None,
+        progress: Callable[[float], None],
+        cancel: threading.Event,
     ) -> list[Span]: ...
 
 
@@ -268,7 +273,11 @@ class _Run:
                 self.report(Step.VAD, (before + fraction) / len(sound.tracks))
 
             wav = self.track_wav(sound, track)
-            found[track] = self.ports.vad.speech(wav, progress=progress, cancel=self.cancel)
+            two = track is Track.MIC and Track.SYSTEM in sound.tracks
+            played = self.track_wav(sound, Track.SYSTEM) if two else None
+            found[track] = self.ports.vad.speech(
+                wav, played=played, progress=progress, cancel=self.cancel
+            )
         return found
 
     def segments(

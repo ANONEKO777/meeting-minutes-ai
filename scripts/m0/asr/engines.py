@@ -135,7 +135,7 @@ def _cap_host(process: subprocess.Popen[bytes]) -> None:
 _QUERY = ["nvidia-smi", "--query-gpu=memory.used,utilization.gpu", "--format=csv,noheader,nounits"]
 
 
-def _gpu_now() -> tuple[int, int]:
+def gpu_now() -> tuple[int, int]:
     used, load = subprocess.run(_QUERY, capture_output=True, text=True, check=True).stdout.split(
         ","
     )
@@ -144,7 +144,7 @@ def _gpu_now() -> tuple[int, int]:
 
 def run(line: list[str], folder: Path, *, cap_host: bool) -> Cost:
     """Run one program to its end. A non-zero exit is an error, never a fast result."""
-    baseline = int(statistics.median(_gpu_now()[0] for _ in range(3)))
+    baseline = int(statistics.median(gpu_now()[0] for _ in range(3)))
     samples: list[tuple[int, int]] = []
     sampler = subprocess.Popen([*_QUERY, "-lms", "200"], stdout=subprocess.PIPE, text=True)
 
