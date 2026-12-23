@@ -468,7 +468,7 @@ def test_what_the_person_deleted_stays_away_and_stays_on_record() -> None:
         (note("新竹的那台當伺服器", "u3"), "重複", False),
         (note("新竹的那台當伺服器", "u3"), "都算數", True),
         (note("伺服器用台南那台", "u3"), "改掉", True),
-        (note("伺服器用新竹那 3 台", "u3"), "重複", True),
+        (note("伺服器用新竹那 3 台", "u3"), "重複", False),
         (note("伺服器用新竹那台", "u1"), "重複", True),
         (note("伺服器用新竹那台。"), "都算數", False),
         (note("新竹的那台當伺服器"), "重複", True),
@@ -477,7 +477,7 @@ def test_what_the_person_deleted_stays_away_and_stays_on_record() -> None:
         "the same in other words",
         "something else about the same line",
         "the right place after a wrong one",
-        "another number",
+        "a number that only one of them states",
         "the same words elsewhere in the meeting",
         "the same words, and its line is gone",
         "other words, and its line is gone",
@@ -501,7 +501,7 @@ def test_only_the_same_matter_counts_as_deleted(deleted: Note, relation: str, sh
         ("s1", None, "下週三", True),
         (None, "Kevin", "下週三", True),
         ("s2", None, "明天", True),
-        ("s2", None, None, True),
+        ("s2", None, None, False),
     ],
     ids=[
         "the same",
@@ -536,7 +536,7 @@ def test_a_deleted_task_with_another_owner_or_date_is_not_this_one(
 
 @pytest.mark.parametrize(
     ("due", "still_listed", "shown"),
-    [(None, False, False), (None, True, True), ("下週三", False, True)],
+    [(None, False, False), (None, True, True), ("下週三", False, False)],
     ids=["it was only a task", "it was a decision too", "the task had a date"],
 )
 def test_a_deleted_task_does_not_return_as_a_decision(
@@ -559,6 +559,24 @@ def test_a_deleted_task_does_not_return_as_a_decision(
         [matters([decision("伺服器放到新竹", 3)])], relation=lambda earlier, later: "重複"
     )
     assert bool(write(PLAN, model, keep).decisions) == shown
+
+
+def test_a_decision_with_another_number_is_not_the_deleted_one() -> None:
+    model = FakeModel(
+        [matters([decision("活動六月三號開始", 2)])], relation=lambda earlier, later: "重複"
+    )
+    gone = Removed(decisions=(note("活動六月一號開始", "u2"), note("活動七月開始", "u2")))
+    assert write(REVERSED, model, kept(removed=gone)).decisions
+
+
+def test_a_deleted_task_does_not_return_as_a_decision_with_few_of_its_words() -> None:
+    gone = replace(BY_HAND, text="志豪去搬機器到新竹", owner_text=None, due=None)
+    gone = replace(gone, evidence=(UtteranceId("u3"),))
+    relations = {"重複": 0, "都算數": 1}
+    for relation, shown in relations.items():
+        model = FakeModel([RUNS["decision"]], relation=lambda earlier, later, r=relation: r)
+        minutes = write(PLAN, model, kept(removed=Removed(action_items=(gone,))))
+        assert len(minutes.decisions) == shown
 
 
 @pytest.mark.parametrize("deleted_from", ["decisions", "action_items"])
@@ -662,6 +680,13 @@ def test_an_item_the_person_left_in_the_list_is_not_taken_for_a_deleted_one() ->
     minutes = write(PLAN, model, keep)
     assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
     assert [p.text for p in minutes.chapters[0].points] == ["公告請 Kevin 改"]
+
+
+def test_what_the_person_left_is_there_too_when_the_model_words_it_anew() -> None:
+    left, deleted = note("伺服器放到新竹機房", "u3"), note("新竹那台要先測", "u3", item_id="i2")
+    model = FakeModel([RUNS["decision"]], relation=lambda earlier, later: "重複")
+    minutes = write(PLAN, model, kept(decisions=(left,), removed=Removed(decisions=(deleted,))))
+    assert [d.text for d in minutes.decisions] == [NEW_SERVER]
 
 
 def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
