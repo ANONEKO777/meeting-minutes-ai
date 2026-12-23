@@ -1,7 +1,7 @@
 """Score the minutes of the synthetic meetings with a real model.
 
     python scripts/model_slot.py --need-gb 3 -- uv run python -m tests.minutes.eval.run \
-        --exe <llama-server> --gguf <model> [--set dev|test|all] [--noise] [--details]
+        --exe <llama-server> --gguf <model> [--set dev|test|all] [--noise 7] [--details]
 
 The meetings are invented and cleanly written, so a good score says little about the transcript
 of a real, noisy meeting. What it can show is whether a change of prompt, block size or model
@@ -30,6 +30,8 @@ from backend.minutes.writer import Limits, write_minutes
 from scripts.model_slot import available_gb
 from tests.minutes.eval.meetings import FOLDER, load, with_noise
 from tests.minutes.eval.score import Score, score
+
+SAMPLED_AT = 0.4
 
 
 class Recorder:
@@ -137,7 +139,9 @@ def main() -> int:
     parser.add_argument("--gguf", type=Path, required=True)
     parser.add_argument("--set", choices=("dev", "test", "all"), default="dev")
     parser.add_argument("--only")
-    parser.add_argument("--noise", action="store_true", help="score the noisy copies")
+    parser.add_argument("--noise", type=int, help="score noisy copies, made with this seed")
+    parser.add_argument("--seed", type=int, help="sample the first answers too, with this seed")
+    parser.add_argument("--think", type=int, default=0, help="let the model think for N tokens")
     parser.add_argument("--details", action="store_true")
     parser.add_argument("--block", type=int, default=Limits().block_tokens)
     parser.add_argument("--context", type=int, default=8192)
@@ -150,8 +154,8 @@ def main() -> int:
     names = sorted(path.name.split(".")[0] for path in FOLDER.glob("*.key.json"))
     meetings = [load(name) for name in names if options.only in (None, name)]
     meetings = [m for m in meetings if options.set == "all" or m.tuned_on == (options.set == "dev")]
-    if options.noise:
-        meetings = [with_noise(meeting) for meeting in meetings]
+    if options.noise is not None:
+        meetings = [with_noise(meeting, options.noise) for meeting in meetings]
     options.out.mkdir(parents=True, exist_ok=True)
     cancel = threading.Event()
     setup = LlamaSetup(
@@ -159,8 +163,19 @@ def main() -> int:
         options.gguf,
         options.out / "llama-server.log",
         options.context,
-        extra_args=tuple(options.extra.split()),
+        extra_args=(
+            *options.extra.split(),
+            *(("--reasoning-budget", str(options.think)) if options.think else ()),
+        ),
     )
+    varied: dict[str, Any] = {}
+    if options.seed is not None:
+        varied |= {"seed": options.seed, "temperature": SAMPLED_AT}
+    if options.think:
+        varied |= {
+            "chat_template_kwargs": {"enable_thinking": True},
+            "max_tokens": options.think + 3000,
+        }
     gpu = MemoryWatch()
     gpu.start()
     rows: list[str] = []
@@ -170,6 +185,7 @@ def main() -> int:
         print(f"free after loading {available_gb():.1f} GB")
         for meeting in meetings:
             client = server.client()
+            client.options = varied
             began = time.monotonic()
             minutes = write_minutes(
                 meeting.transcript,
@@ -184,6 +200,11 @@ def main() -> int:
 
             (options.out / f"{meeting.name}.json").write_text(
                 json.dumps(asdict(minutes), ensure_ascii=False, indent=1), "utf-8"
+            )
+            measured = {"seconds": seconds, "minutes": meeting.minutes_long}
+            (options.out / f"{meeting.name}.score.json").write_text(
+                json.dumps(asdict(report) | measured | asdict(client.usage), ensure_ascii=False),
+                "utf-8",
             )
             d, a, q = report.decisions, report.action_items, report.open_questions
             rows.append(row(meeting.name, meeting.minutes_long, seconds, d, a, q))
@@ -201,7 +222,10 @@ def main() -> int:
         "meeting                | decisions      | action items   | owner  | due    | open | time"
     )
     print("\n".join(rows))
-    print(f"GPU +{gpu.stop()} MiB (was {gpu.before}); host peak working set {memory[0]} MiB, "
+    card = gpu.stop()
+    used = {"card_mib": card, "host_gb": round(gpu.free_before - gpu.least_free, 1)}
+    (options.out / "memory.json").write_text(json.dumps(used), "utf-8")
+    print(f"GPU +{card} MiB (was {gpu.before}); host peak working set {memory[0]} MiB, "
           f"private {memory[1]} MiB")  # fmt: skip
     print(f"computer: free {gpu.free_before:.1f} GB before, {gpu.least_free:.1f} GB at the least")
     return 0

@@ -267,7 +267,7 @@ export function createMock() {
     models: [
       ["asr", "Qwen3-ASR 1.7B", "把聲音寫成文字", 3.4e9, "Apache-2.0"],
       ["diar", "3D-Speaker CAM++", "分辨是誰在說話", 0.04e9, "Apache-2.0"],
-      ["llm", "Qwen3 8B Q4_K_M", "整理摘要、決議和待辦", 5.0e9, "Apache-2.0"],
+      ["llm", "Qwen3.5 9B", "整理摘要、決議和待辦", 5.7e9, "Apache-2.0"],
     ].map(([id, name, purpose, size_bytes, license], i) => ({
       id,
       name,

@@ -23,7 +23,7 @@ from backend.core.model import (
 )
 from backend.core.ports import Cancelled
 from backend.minutes.writer import Limits, write_minutes
-from tests.minutes.fakes import FakeModel, decision, matters, meeting, notes, task
+from tests.minutes.fakes import Answer, FakeModel, decision, matters, meeting, notes, task
 
 ONE_BLOCK = Limits(block_tokens=2000, overlap_tokens=100)
 LINE_BLOCKS = Limits(block_tokens=30, overlap_tokens=5)
@@ -123,6 +123,13 @@ def test_a_task_listed_among_the_decisions_is_only_a_task() -> None:
     assert len(minutes.action_items) == 1
 
 
+def test_a_result_listed_among_the_tasks_is_only_a_decision() -> None:
+    both = matters([decision("伺服器用新竹那台", 3)], [task("伺服器改用新竹那台", 3)])
+    minutes = write(PLAN, FakeModel([both], kind="決議"))
+    assert [each.text for each in minutes.decisions] == ["伺服器用新竹那台"]
+    assert minutes.action_items == ()
+
+
 def test_an_answer_that_says_this_also_points_at_what_it_is_about() -> None:
     transcript = meeting(("s2", "舊的工單要不要搬？"), ("s1", "這個先放著，下次再討論。"))
     model = FakeModel(notes=[notes(("工單", [("舊的工單", [1])]), questions=[("工單搬移", [2])])])
@@ -174,6 +181,16 @@ def test_a_bad_reply_is_asked_again() -> None:
     assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
 
 
+def test_the_goodbyes_at_the_end_are_read_with_what_came_before() -> None:
+    long = "這一段在談伺服器要放在新竹還是台中，兩邊的電費和頻寬都不一樣。"
+    transcript = meeting(*[("s1", long)] * 6, ("s2", "散會。"))
+    model = FakeModel()
+    write(transcript, model, limits=Limits(block_tokens=120, overlap_tokens=30))
+    with_goodbye = [asked for asked in model.requests if "散會。" in asked]
+    assert with_goodbye
+    assert all("伺服器" in asked.split("要整理的逐字稿：")[1] for asked in with_goodbye)
+
+
 TWO_BLOCKS = meeting(
     ("s1", "第一件事，招牌換成藍色的那一款，大家都同意了。"),
     ("s2", "第二件事，倉庫的鑰匙放在櫃台的抽屜裡面。"),
@@ -188,7 +205,7 @@ def test_a_block_that_keeps_failing_is_a_gap_and_the_others_stay() -> None:
     assert [d.text for d in minutes.decisions] == ["招牌換成藍色"]
     assert [(c.title, c.start_ms, c.end_ms) for c in minutes.chapters] == [("招牌", 0, 10_000)]
     assert minutes.gaps == (Span(10_000, 20_000),)
-    assert minutes.summary == "摘要。"
+    assert minutes.summary == "這場會議談了招牌。決議：招牌換成藍色。"
 
 
 def test_a_gap_is_gone_once_the_block_is_read() -> None:
@@ -356,7 +373,8 @@ def test_what_the_person_deleted_stays_away_and_stays_on_record() -> None:
     assert [item.text for item in again.action_items] == ["改公告"]
     assert again.removed == gone
     assert again.action_items[0].id not in {gone.decisions[0].id, gone.points[0].id}
-    assert "伺服器用新竹那台" not in model.summary_records[-1]
+    assert "伺服器用新竹那台" in first.summary
+    assert "伺服器用新竹那台" not in again.summary
 
 
 @pytest.mark.parametrize(
@@ -444,40 +462,57 @@ def test_a_point_the_person_wrote_stays_in_the_chapter_of_its_time() -> None:
 
 
 def test_a_summary_the_person_wrote_stays() -> None:
-    model = FakeModel(summary=["模型的摘要。"])
     keep = kept(summary="我自己寫的。", summary_origin=Origin.USER)
-    minutes = write(PLAN, model, keep)
+    minutes = write(PLAN, FakeModel(), keep)
     assert (minutes.summary, minutes.summary_origin) == ("我自己寫的。", Origin.USER)
 
 
-def test_the_summary_is_written_from_checked_items_only() -> None:
-    model = FakeModel([matters([decision("伺服器用新竹那台", 3), decision("買三台印表機", 99)])])
-    write(PLAN, model)
-    assert "伺服器用新竹那台" in model.summary_records[0]
-    assert "印表機" not in model.summary_records[0]
+def test_the_summary_says_only_what_checked_items_say() -> None:
+    model = FakeModel(
+        [matters([decision("伺服器用新竹那台", 3), decision("買三台印表機", 99)])],
+        [notes(("公告", [("公告請 Kevin 改", [4])]), questions=[("公告什麼時候改？", [4])])],
+    )
+    assert write(PLAN, model).summary == (
+        "這場會議談了公告。決議：伺服器用新竹那台。還沒有結論：公告什麼時候改。"
+    )
 
 
 def test_a_plan_that_was_overturned_stays_out_of_the_summary() -> None:
     transcript = meeting(("s1", "活動訂六月一號開始。"), ("s1", "活動改成六月三號開始。"))
     topic = notes(("活動日期", [("活動訂六月一號開始", [1])]))
-    model = FakeModel([matters([decision("活動改成六月三號開始", 2)])], notes=[topic])
-    (chapter,) = write(transcript, model).chapters
+    settled = matters([decision("活動訂六月一號開始", 1), decision("活動改成六月三號開始", 2)])
+    minutes = write(
+        transcript,
+        FakeModel([settled], [topic], relation=lambda earlier, later: "後者改掉前者"),
+    )
+    (chapter,) = minutes.chapters
     assert [point.text for point in chapter.points] == ["活動訂六月一號開始"]
-    assert "六月三號" in model.summary_records[0]
-    assert "六月一號" not in model.summary_records[0]
+    assert "六月三號" in minutes.summary
+    assert "六月一號" not in minutes.summary
 
 
 def test_a_meeting_that_decided_nothing_is_summed_up_from_its_points() -> None:
     model = FakeModel(notes=[notes(("公告", [("公告請 Kevin 改", [4])]))])
-    write(PLAN, model)
-    assert "公告請 Kevin 改" in model.summary_records[0]
+    assert write(PLAN, model).summary == "這場會議談了公告。重點：公告請 Kevin 改。"
 
 
-def test_a_summary_with_a_figure_that_no_item_holds_is_never_shown() -> None:
-    model = FakeModel([matters([decision("伺服器用新竹那台", 3)])], summary=["預算是 500 萬。"])
-    summary = write(PLAN, model).summary
-    assert "500" not in summary
-    assert "伺服器用新竹那台" in summary
+COLOURS = [f"第{n}間會議室漆成{colour}色" for n, colour in enumerate("紅橙黃綠藍靛紫黑白", 1)]
+
+
+@pytest.mark.parametrize(
+    ("chosen", "shown"),
+    [({"chosen": [9, 2]}, [2, 9]), ("壞", [1, 2, 3, 4, 5, 6, 7])],
+    ids=["the model's choice", "no usable choice"],
+)
+def test_the_summary_of_many_decisions_shows_some_and_says_so(
+    chosen: Answer, shown: list[int]
+) -> None:
+    transcript = meeting(*(("s1", f"{text}。") for text in COLOURS))
+    decided = matters([decision(text, n) for n, text in enumerate(COLOURS, 1)])
+    minutes = write(transcript, FakeModel([decided], chosen=chosen))
+    assert len(minutes.decisions) == 9
+    assert f"共 9 項，這裡列出 {len(shown)} 項" in minutes.summary
+    assert [n for n, text in enumerate(COLOURS, 1) if text in minutes.summary] == shown
 
 
 def test_terms_are_counted_in_the_transcript() -> None:
@@ -551,10 +586,10 @@ def test_a_claim_that_its_long_line_does_not_make_reaches_neither_chapter_nor_su
     claim: str,
 ) -> None:
     said = "後端的部分已經完成了八成"
-    model = FakeModel(notes=[notes(("進度", [(claim, [1]), (said, [1])]))])
-    (chapter,) = write(STATUS, model).chapters
+    minutes = write(STATUS, FakeModel(notes=[notes(("進度", [(claim, [1]), (said, [1])]))]))
+    (chapter,) = minutes.chapters
     assert [point.text for point in chapter.points] == [said]
-    assert claim not in model.summary_records[0]
+    assert claim not in minutes.summary
 
 
 def test_a_point_that_its_own_line_does_not_make_is_dropped() -> None:
@@ -564,6 +599,15 @@ def test_a_point_that_its_own_line_does_not_make_is_dropped() -> None:
     topic = notes(("工單", [("志豪願意搬舊工單", [2]), ("發布時間延一週", [3])]))
     (chapter,) = write(transcript, FakeModel(notes=[topic])).chapters
     assert [point.text for point in chapter.points] == ["發布時間延一週"]
+
+
+def test_a_day_of_the_week_that_the_model_worked_out_is_left_out() -> None:
+    lines = meeting(("s1", "搬家就訂七月二十五號。"), ("s2", "好，禮拜二再討論細節。"))
+    found = decision("搬家日期是七月二十五號（週五），禮拜二（週二）討論細節", 1)
+    minutes = write(lines, FakeModel([matters([found])]))
+    assert [each.text for each in minutes.decisions] == [
+        "搬家日期是七月二十五號，禮拜二（週二）討論細節"
+    ]
 
 
 def test_an_item_also_points_at_the_line_that_says_its_number() -> None:
