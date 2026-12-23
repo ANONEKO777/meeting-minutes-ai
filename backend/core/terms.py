@@ -11,7 +11,6 @@ import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from itertools import accumulate
 from pathlib import Path
 
 from backend.core import codec
@@ -80,23 +79,29 @@ RECITED = 3
 
 def recited(texts: Sequence[str], told: Sequence[str]) -> list[bool]:
     """Which of `texts`, consecutive pieces of what was heard, are `told` read back. Given a sound
-    without speech, Qwen3-ASR answers with its list, from some name on and sometimes cut off.
-    `RECITED` names in exactly that order and nothing else are taken for that. Fewer may be a
-    person who calls somebody."""
+    without speech, Qwen3-ASR answers with its list, from some name on. A long list it leaves
+    names out of, and it may stop in the middle of one. So what begins with `RECITED` names in the
+    order of the list and holds nothing but names is taken for that. Fewer may be a person who
+    calls somebody."""
     names = [_bare(name) for name in told]
-    whole = "".join(names)
-    starts = list(accumulate(map(len, names), initial=0))
-    enough = {start: starts[i + RECITED] - start for i, start in enumerate(starts[:-RECITED])}
+    beginnings = tuple("".join(names[at : at + RECITED]) for at in range(len(names) - RECITED + 1))
+    longest_first = sorted(names, key=len, reverse=True)
+    any_names = re.compile(f"(?:{'|'.join(map(re.escape, longest_first))})*")
+
+    def only_names(said: str) -> bool:
+        found = any_names.match(said)
+        rest = said[found.end() :] if found else said
+        return any(name.startswith(rest) for name in names)
+
     bare = [_bare(text) for text in texts]
     out = [False] * len(texts)
     for first in range(len(texts)):
-        for start, length in enough.items():
-            said, stop = "", first
-            while stop < len(bare) and whole.startswith(said + bare[stop], start):
-                said += bare[stop]
-                stop += 1
-            if len(said) >= length:
-                out[first:stop] = [True] * (stop - first)
+        said, stop = "", first
+        while stop < len(bare) and only_names(said + bare[stop]):
+            said += bare[stop]
+            stop += 1
+        if said.startswith(beginnings):
+            out[first:stop] = [True] * (stop - first)
     return out
 
 

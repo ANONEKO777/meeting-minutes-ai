@@ -87,6 +87,7 @@ TOLD = ("C++", "Grafana", "Kubernetes", "云杉模组", "台积电", "钟雅筑"
         (["C++,Grafana,Kubernetes,云杉模组,台积电,钟雅筑。"], []),
         (["Kubernetes，", "雲杉模組，", "台積電，", "鍾雅筑。"], []),
         (["Grafana,Kubernetes,云杉模组,台积"], []),
+        (["C++,Grafana,Kubernetes,台积电,钟雅"], []),
         (["好。", "Grafana,", "Kubernetes,", "雲杉模組。", "對。"], ["好。", "對。"]),
         (["Grafana 和 Kubernetes 都好了。"], ["Grafana 和 Kubernetes 都好了。"]),
         (["台積電，", "鍾雅筑。"], ["台積電，", "鍾雅筑。"]),
