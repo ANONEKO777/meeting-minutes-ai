@@ -114,6 +114,46 @@ def test_only_accepted_tasks_are_kept(status: str) -> None:
     assert write(PLAN, model).action_items == ()
 
 
+@pytest.mark.parametrize(
+    ("stage", "questions"),
+    [("只是提議", ["有人提議：伺服器用新竹那台"]), ("平常的做法", []), ("在發問", [])],
+)
+def test_a_decision_nobody_made_is_no_decision(stage: str, questions: list[str]) -> None:
+    settled = matters([decision("決定伺服器用新竹那台", 3)])
+    minutes = write(PLAN, FakeModel([settled], stage=lambda item: (stage, "")))
+    assert minutes.decisions == ()
+    assert [(each.text, each.evidence) for each in minutes.open_questions] == [
+        (text, ("u3",)) for text in questions
+    ]
+
+
+@pytest.mark.parametrize(
+    ("words", "shown"), [("好，文件我來寫", True), ("對對對，好", False), ("", False)]
+)
+@pytest.mark.parametrize("status", ["只是建議", "平常的做法"])
+def test_what_looked_like_a_suggestion_stays_when_the_talk_has_words_that_settle_it(
+    status: str, words: str, shown: bool
+) -> None:
+    listed = matters(tasks=[task("寫 API 文件", 2, owner="志豪", status=status)])
+    minutes = write(PLAN, FakeModel([listed], stage=lambda item: ("有人要做", words)))
+    assert [each.text for each in minutes.action_items] == (["寫 API 文件"] if shown else [])
+
+
+@pytest.mark.parametrize(
+    ("relation", "questions"), [("都算數", ["有人提議：伺服器放新竹"]), ("重複", [])]
+)
+def test_a_proposal_is_an_open_question_unless_the_meeting_settled_it_elsewhere(
+    relation: str, questions: list[str]
+) -> None:
+    transcript = meeting(("s2", "建議伺服器放新竹。"), ("s1", "好，伺服器就用新竹那台。"))
+    listed = matters(
+        [decision("建議伺服器放新竹", 1, status="還沒決定"), decision("伺服器用新竹那台", 2)]
+    )
+    minutes = write(transcript, FakeModel([listed], relation=lambda earlier, later: relation))
+    assert [each.text for each in minutes.decisions] == ["伺服器用新竹那台"]
+    assert [each.text for each in minutes.open_questions] == questions
+
+
 def test_a_task_listed_among_the_decisions_is_only_a_task() -> None:
     model = FakeModel(
         [matters([decision("志豪寫 API 文件", 2)], [task("寫 API 文件", 2, owner="志豪")])]
@@ -519,6 +559,45 @@ def test_a_deleted_task_does_not_return_as_a_decision(
         [matters([decision("伺服器放到新竹", 3)])], relation=lambda earlier, later: "重複"
     )
     assert bool(write(PLAN, model, keep).decisions) == shown
+
+
+@pytest.mark.parametrize("deleted_from", ["decisions", "action_items"])
+def test_a_deleted_item_does_not_return_as_a_proposal(deleted_from: str) -> None:
+    text, lines = "把伺服器放到新竹", (UtteranceId("u3"),)
+    task_by_hand = replace(BY_HAND, text=text, owner_text=None, due=None, evidence=lines)
+    gone = (
+        Removed(decisions=(note(text, "u3"),))
+        if deleted_from == "decisions"
+        else Removed(action_items=(task_by_hand,))
+    )
+    model = FakeModel(
+        [matters([decision("伺服器放到新竹", 3, status="還沒決定")])],
+        relation=lambda earlier, later: "重複",
+    )
+    assert write(PLAN, model, None).open_questions
+    assert write(PLAN, model, kept(removed=gone)).open_questions == ()
+
+
+def test_a_deleted_proposal_does_not_return_as_a_decision_or_a_task() -> None:
+    gone = Removed(open_questions=(note("有人提議：把伺服器放到新竹", "u3"),))
+    only_decision = matters([decision("伺服器放到新竹", 3)])
+    only_task = matters(tasks=[task("伺服器放到新竹", 3)])
+    for listed in (only_decision, only_task):
+        model = FakeModel([listed], relation=lambda earlier, later: "重複")
+        first, again = write(PLAN, model), write(PLAN, model, kept(removed=gone))
+        assert len(first.decisions) + len(first.action_items) == 1
+        assert again.decisions == again.action_items == ()
+
+
+def test_what_the_person_wrote_down_as_settled_is_no_proposal() -> None:
+    mine = replace(note("伺服器用新竹那台", "u3"), origin=Origin.USER)
+    model = FakeModel(
+        [matters([decision("伺服器放新竹那台", 3, status="還沒決定")])],
+        relation=lambda earlier, later: "重複",
+    )
+    minutes = write(PLAN, model, kept(decisions=(mine,)))
+    assert [each.text for each in minutes.decisions] == [mine.text]
+    assert minutes.open_questions == ()
 
 
 def test_an_item_the_person_left_in_the_list_is_not_taken_for_a_deleted_one() -> None:
