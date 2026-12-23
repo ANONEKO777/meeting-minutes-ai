@@ -272,7 +272,7 @@ whisper.cpp 在 macOS 與 Linux Vulkan 要自己編譯，字幕專案已經有�
 | 8 GB 顯示卡 | whisper turbo | 推論。這台電腦的桌面就用了約 3.5 GB，加上 Qwen3-ASR 會超過 8 GB |
 | 16 GB Mac | whisper turbo | 猜測。系統、App 與模型共用 16 GB |
 | 32 GB Mac | Qwen3-ASR q8_0 加對齊模型 | 推論。沒有在 Mac 上跑過 |
-| 沒有顯示卡 | whisper turbo | 猜測。處理器上的速度還沒有量 |
+| 沒有顯示卡 | whisper turbo | 猜測。處理器上的速度還沒有量，`resume.sh` 會補 |
 
 同一個 TEA-ASR 的 GGUF 應該三個平台都能用（推論）。GGUF 和作業系統無關，三個平台的 CrispASR 又是同一版。這次只在 Windows 上試過，可以執行（實測）。
 
