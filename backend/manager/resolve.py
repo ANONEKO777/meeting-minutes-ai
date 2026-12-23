@@ -10,7 +10,7 @@ from pathlib import Path
 from backend.core.errors import AppError
 from backend.manager.folders import Folders, find
 from backend.manager.hardware import Hardware, this_machine
-from backend.manager.profiles import Role, select
+from backend.manager.profiles import CONTEXT_TOKENS, Role, select
 from backend.manager.registry import Asset, Device, Registry, load
 
 _shipped_registry = cache(load)
@@ -31,7 +31,7 @@ class Engine:
     device: Device
     """CPU can come with a program that also runs on a GPU, so tell the program."""
     context_tokens: int | None
-    """For the language model: the longest context this computer has the memory for."""
+    """For the language model only."""
     identity: str
     """Changes when the model or the program does. For the fingerprint of a cached result."""
 
@@ -82,6 +82,6 @@ def resolve(
         model=model_home / stage.model.paths[0],
         files={path: model_home / path for path in stage.model.paths},
         device=stage.device,
-        context_tokens=(selection.profile.context_tokens if role is Role.LANGUAGE_MODEL else None),
+        context_tokens=CONTEXT_TOKENS if role is Role.LANGUAGE_MODEL else None,
         identity="|".join(parts),
     )

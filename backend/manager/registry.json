@@ -183,10 +183,10 @@
       "engine": null
     },
     {
-      "id": "qwen3-8b-q4_k_m",
-      "name": "Qwen3 8B",
+      "id": "qwen3.5-9b-q4_k_m",
+      "name": "Qwen3.5 9B",
       "purpose": "寫摘要、決議和待辦",
-      "version": "7c41481f57cb95916b40956ab2f0b139b296d974",
+      "version": "3885219b6810b007914f3a7950a8d1b469d598a5",
       "platforms": [
         "win-x64",
         "macos-arm64",
@@ -195,19 +195,49 @@
       "licenses": [
         {
           "name": "Apache-2.0",
-          "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF"
+          "url": "https://huggingface.co/Qwen/Qwen3.5-9B"
         }
       ],
       "files": [
         {
-          "name": "Qwen3-8B-Q4_K_M.gguf",
-          "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
-          "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
-          "size_bytes": 5027783488
+          "name": "Qwen3.5-9B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf",
+          "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+          "size_bytes": 5680522464
         }
       ],
       "paths": [
-        "Qwen3-8B-Q4_K_M.gguf"
+        "Qwen3.5-9B-Q4_K_M.gguf"
+      ],
+      "kind": "llm",
+      "engine": "llama.cpp"
+    },
+    {
+      "id": "qwen3.8-27b-ud-q4_k_s",
+      "name": "Qwen3.8 27B",
+      "purpose": "寫摘要、決議和待辦",
+      "version": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
+      "platforms": [
+        "win-x64",
+        "macos-arm64",
+        "linux-x64"
+      ],
+      "licenses": [
+        {
+          "name": "Apache-2.0",
+          "url": "https://huggingface.co/Qwen/Qwen3.8-27B"
+        }
+      ],
+      "files": [
+        {
+          "name": "Qwen3.8-27B-UD-Q4_K_S.gguf",
+          "url": "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/Qwen3.8-27B-UD-Q4_K_S.gguf",
+          "sha256": "75bc9c8adba2842e72f0ab5201aaa07133c5010b566305c09187fcbdcd364017",
+          "size_bytes": 15358213024
+        }
+      ],
+      "paths": [
+        "Qwen3.8-27B-UD-Q4_K_S.gguf"
       ],
       "kind": "llm",
       "engine": "llama.cpp"
