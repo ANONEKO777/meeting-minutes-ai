@@ -502,6 +502,24 @@ def test_a_deleted_task_does_not_return_as_a_decision(
     assert bool(write(PLAN, model, keep).decisions) == shown
 
 
+def test_an_item_the_person_left_in_the_list_is_not_taken_for_a_deleted_one() -> None:
+    left, deleted = note("伺服器用新竹那台", "u3"), note("新竹的那台當伺服器", "u3", item_id="i2")
+    point, deleted_point = note("公告請 Kevin 改", "u4"), note("Kevin 改公告", "u4", item_id="i4")
+    model = FakeModel(
+        [matters([decision("伺服器用新竹那台", 3)])],
+        [notes(("公告", [("公告請 Kevin 改", [4])]))],
+        relation=lambda earlier, later: "重複",
+    )
+    keep = kept(
+        chapters=(Chapter(ItemId("i3"), "公告", 0, 40_000, (point,)),),
+        decisions=(left,),
+        removed=Removed(points=(deleted_point,), decisions=(deleted,)),
+    )
+    minutes = write(PLAN, model, keep)
+    assert [d.text for d in minutes.decisions] == ["伺服器用新竹那台"]
+    assert [p.text for p in minutes.chapters[0].points] == ["公告請 Kevin 改"]
+
+
 def test_a_decision_deleted_with_what_it_replaced_stays_away() -> None:
     def model() -> FakeModel:
         return FakeModel(

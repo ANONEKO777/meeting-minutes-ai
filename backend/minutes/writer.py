@@ -203,7 +203,9 @@ class _Assembly:
         keep: Minutes | None,
         step: Callable[[], None],
     ) -> None:
-        self._transcript, self._chat, self._keep, self._step = transcript, chat, keep, step
+        self._transcript, self._chat, self._step = transcript, chat, step
+        self._hand = _ByHand.of(keep)
+        self._left = keep or Minutes("", Origin.MODEL, (), (), (), (), ())
         self._timeline = Timeline(transcript)
         self._judge = Judge(chat, self._timeline)
 
@@ -212,7 +214,7 @@ class _Assembly:
         questions = _distinct([item for each in reading.notes for item in each.questions])
         self._step()
 
-        hand = _ByHand.of(self._keep)
+        hand = self._hand
         ids = hand.fresh_ids()
         decisions = [
             Note(next(ids), _decision_text(each), each.found.evidence, Origin.MODEL)
@@ -230,17 +232,16 @@ class _Assembly:
             if not self._already(hand.open_questions, item)
         ]
         gone = hand.removed
-        listed = (self._keep.decisions, self._keep.action_items) if self._keep else ((), ())
-        decisions = self._not_removed(decisions, gone.decisions)
-        decisions = [*hand.decisions, *self._not_moved(decisions, gone.action_items, listed[0])]
-        action_items = self._not_removed(action_items, gone.action_items)
-        action_items = [
-            *hand.action_items,
-            *self._not_moved(action_items, gone.decisions, listed[1]),
-        ]
+        left = self._left
+        decisions = self._not_removed(decisions, gone.decisions, left.decisions)
+        decisions = self._not_moved(decisions, gone.action_items, left.decisions)
+        decisions = [*hand.decisions, *decisions]
+        action_items = self._not_removed(action_items, gone.action_items, left.action_items)
+        action_items = self._not_moved(action_items, gone.decisions, left.action_items)
+        action_items = [*hand.action_items, *action_items]
         open_questions = [
             *hand.open_questions,
-            *self._not_removed(open_questions, gone.open_questions),
+            *self._not_removed(open_questions, gone.open_questions, left.open_questions),
         ]
         decisions.sort(key=self._place)
         action_items.sort(key=self._place)
@@ -284,10 +285,13 @@ class _Assembly:
         written = [Found(each.text, each.evidence) for each in by_hand]
         return any(same(each) for each in candidates(item, written))
 
-    def _not_removed(self, items: Sequence[Item], removed: Sequence[Item]) -> list[Item]:
+    def _not_removed(
+        self, items: Sequence[Item], removed: Sequence[Item], left: Sequence[Item]
+    ) -> list[Item]:
         """`items` without those the person deleted before. To lose a new item that is true is
         worse than to show a deleted one again, so unlike `_already` this takes an item about the
-        same lines that says anything else, such as another date or owner, for a new one."""
+        same lines that says anything else, such as another date or owner, for a new one. What the
+        person `left` in the list is only deleted when it has the very words of one that is."""
 
         def deleted(item: Item) -> bool:
             new, lines = Found(item.text, item.evidence), set(item.evidence)
@@ -300,6 +304,8 @@ class _Assembly:
             ]
             if any(likeness(new.text, each.text) == 1 for each in old):
                 return True
+            if any(likeness(new.text, each.text) == 1 for each in left):
+                return False
             alike = [e for e in old if e.evidence and figures(e.text) == figures(new.text)]
             return any(
                 self._judge.compared(each, new) is Relation.SAME for each in candidates(new, alike)
@@ -311,15 +317,15 @@ class _Assembly:
         self,
         items: Sequence[Item],
         removed: Sequence[Note | ActionItem],
-        listed: Sequence[Note | ActionItem],
+        left: Sequence[Item],
     ) -> list[Item]:
         """`items` without those the person deleted from the other list: the model may call one
         matter a decision in one run and a task in the next. When it was in both lists, the person
-        deleted only one of the two, and the other is among those still `listed`."""
+        deleted only one of the two, and the other is among those `left`."""
 
         def moved(item: Item) -> bool:
             new = Found(item.text, item.evidence)
-            if any(are_twins(new, Found(each.text, each.evidence)) for each in listed):
+            if any(are_twins(new, Found(each.text, each.evidence)) for each in left):
                 return False
             old = [
                 Found(each.text, each.evidence)
@@ -341,6 +347,7 @@ class _Assembly:
         timeline = self._timeline
         chapters: list[Chapter] = []
         by_hand = [point for _, point in hand.points]
+        left = [point for chapter in self._left.chapters for point in chapter.points]
         for topic in topics:
             lines = [each for point in topic.points for each in point.evidence]
             points = [
@@ -348,7 +355,7 @@ class _Assembly:
                 for point in topic.points
                 if not _repeats(point, by_hand)
             ]
-            points = tuple(self._not_removed(points, hand.removed.points))
+            points = tuple(self._not_removed(points, hand.removed.points, left))
             chapters.append(
                 Chapter(
                     next(ids), topic.title, timeline.start_ms(lines), timeline.end_ms(lines), points
