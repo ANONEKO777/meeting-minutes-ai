@@ -32,6 +32,7 @@ from backend.core.model import (
 )
 from backend.core.pipeline import Ports
 from backend.core.ports import Cancelled
+from backend.core.terms import for_recogniser
 from backend.main import create_app, make_services
 
 TOKEN = "test-token"
@@ -67,6 +68,9 @@ class FakeEngines:
         default_factory=lambda: [(0, 2000, "A"), (2000, 4000, "B")]
     )
     minutes: bool = True
+    names: tuple[str, ...] = ()
+    told: Sequence[str] = ()
+    """What the recognizer was told to listen for."""
     keys: dict[Step, str] = field(
         default_factory=lambda: {
             step: "1" for step in (Step.VAD, Step.ASR, Step.DIARIZE, Step.MINUTES)
@@ -82,7 +86,9 @@ class FakeEngines:
     release: threading.Event = field(default_factory=threading.Event)
 
     def ports(self) -> Ports:
-        return Ports(self, self, self, self if self.minutes else None, dict(self.keys))
+        writer = self if self.minutes else None
+        terms = for_recogniser(self.names)
+        return Ports(self, self, self, writer, dict(self.keys), terms, self.names)
 
     def _enter(self, name: str, cancel: threading.Event) -> None:
         self.ran.append(name)
@@ -113,6 +119,7 @@ class FakeEngines:
     ) -> list[AsrSegment]:
         self._enter(f"asr {track}", cancel)
         self.heard[track] = samples(wav)
+        self.told = terms
         progress(1.0)
         return [AsrSegment(start, end, text, track) for start, end, text in self.said[track]]
 

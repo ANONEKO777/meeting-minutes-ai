@@ -13,10 +13,11 @@ from pydantic import BaseModel
 
 from backend.core.errors import AppError
 from backend.core.ports import Cancelled
+from backend.engines.settings import uses_terms
 from backend.manager.download import Progress, install
 from backend.manager.folders import Folders, fetched_bytes, find
 from backend.manager.hardware import Hardware, this_machine
-from backend.manager.profiles import Selection, select
+from backend.manager.profiles import Role, Selection, select
 from backend.manager.registry import Asset, Registry, load
 
 _MIB = 1 << 20
@@ -91,6 +92,7 @@ def _setup_json(hardware: Hardware, selection: Selection, folders: Folders) -> d
             "label": selection.profile.label,
             "reason": selection.reason,
             "warnings": list(selection.warnings),
+            "uses_terms": uses_terms(selection.stages[Role.RECOGNIZER].model.engine),
             "roles": {role: stage.model.id for role, stage in selection.stages.items()},
         },
         "models": [_asset_json(asset, folders) for asset in selection.assets],

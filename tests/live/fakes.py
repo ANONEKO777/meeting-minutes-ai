@@ -13,7 +13,7 @@ from backend.live.server import EngineLost
 from backend.live.session import Ears
 from tests.live.sounds import loudness
 
-WORDS = {4000: "一", 6000: "说话", 8000: "会议", 10000: "软件"}
+WORDS = {4000: "一", 6000: "说话", 8000: "会议", 10000: "软件", 14000: "请林升说明"}
 
 
 class FakeEngine:
@@ -65,8 +65,8 @@ def broken_load() -> None:
     raise AppError("live_engine_failed", "壞了")
 
 
-def ears(engine: FakeEngine) -> Ears:
-    return Ears(engine, lambda: loudness)
+def ears(engine: FakeEngine, names: tuple[str, ...] = ()) -> Ears:
+    return Ears(engine, lambda: loudness, names)
 
 
 def append(path: Path, samples: Samples) -> None:

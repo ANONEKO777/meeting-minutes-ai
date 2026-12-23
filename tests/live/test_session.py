@@ -46,6 +46,18 @@ def test_a_sentence_is_captioned_while_the_recording_goes_on(
     assert (caption.track, caption.start_ms, caption.text) == (Track.MIC, 0, "會議")
 
 
+def test_a_name_on_the_list_is_captioned_the_way_the_person_writes_it(
+    tmp_path: Path, engine: FakeEngine
+) -> None:
+    session = LiveSession(MeetingId("m1"), tmp_path, ears(engine, ("林昇",)))
+    session.begin()
+    append(tmp_path / "mic.pcm", speech(1500, 14000))
+    append(tmp_path / "mic.pcm", silence(1000))
+    wait_for(lambda: bool(finals(session)))
+    session.stop()
+    assert finals(session)[0].text == "請林昇說明"
+
+
 def test_both_tracks_are_captioned_with_their_own_name(
     tmp_path: Path, session: LiveSession
 ) -> None:
