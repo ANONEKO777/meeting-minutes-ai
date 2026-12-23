@@ -21,7 +21,7 @@ from tests.manager.support import Server, blob, serve
 
 PC = Hardware(Platform.WIN_X64, Gpu("RTX 4090", 24564, "596.36"), 65536)
 SILERO = "silero-vad-onnx-v6.2.3"
-LLM = "qwen3-8b-q4_k_m"
+LLM = "qwen3.8-27b-ud-q4_k_s"
 
 
 class Job:
@@ -126,7 +126,7 @@ def test_size_licence_and_source_are_shown_before_anything_is_fetched(
 
     assert reply["hardware"]["gpu_name"] == "RTX 4090"
     assert reply["hardware"]["vram_bytes"] == 24564 * 2**20
-    assert reply["profile"]["id"] == "large"
+    assert reply["profile"]["id"] == "largest"
     assert reply["profile"]["roles"]["live"] == "qwen3-asr-1.7b-q8_0"
     assert reply["folder"] == str(tmp_path / "data")
     assert len(reply["models"]) == 7

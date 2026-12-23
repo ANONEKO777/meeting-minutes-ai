@@ -5,12 +5,14 @@ GPU memory of each model, with where the figure comes from:
 
 - whisper large-v3-turbo about 2.3 GB, Qwen3-ASR with its aligner about 7.2 GB: measured with CUDA
   on Windows by speech-subtitle-ai (docs/m0-report.md, docs/ZH-ASR-DECISION.md).
-- Qwen3 8B Q4_K_M: inferred. 4.7 GiB of weights, and about 1.1 GiB for each 8192 tokens of context.
+- Qwen3.5 9B about 5.7 GB and Qwen3.8 27B about 15 GB, with 8192 tokens of context: measured with
+  CUDA on Windows (docs/m0/minutes.md).
 - The same models on Metal and Vulkan: nobody measured them. The CUDA figures are assumed.
 
 The limits below are those figures plus room for the desktop and other programs. 7168 MiB, both Mac
 limits of 15000 and 32000 MiB, and the 15000 MiB of RAM come from speech-subtitle-ai. The others are
-inferred.
+inferred. A Mac gets the 27B only from 96 GB, because the chips below that read their memory too
+slowly for a model of that size.
 """
 
 from __future__ import annotations
@@ -26,10 +28,13 @@ from backend.manager.registry import Asset, Device, Model, Registry, Runtime
 WHISPER = "whisper-large-v3-turbo"
 QWEN_ASR = "qwen3-asr-1.7b-q8_0"
 QWEN_ALIGNER = "qwen3-forced-aligner-0.6b-q8_0"
-QWEN_LLM = "qwen3-8b-q4_k_m"
+QWEN_9B = "qwen3.5-9b-q4_k_m"
+QWEN_27B = "qwen3.8-27b-ud-q4_k_s"
 SILERO = "silero-vad-onnx-v6.2.3"
 NEMOTRON = "nemotron-3-diarization-int8"
 LLM_ON_CPU_RAM_MIB = 15_000
+CONTEXT_TOKENS = 8_192
+"""Room for the largest request of the minutes writer and its reply."""
 
 
 class Role(StrEnum):
@@ -56,15 +61,19 @@ class Profile:
     None where no recogniser keeps up with speech: speech-subtitle-ai measured about 10 seconds
     of CPU for each 5 seconds of sound."""
     recognizer_on_gpu: bool
+    language_model: str
     llm_on_gpu: bool
-    context_tokens: int
 
+
+_QWEN = (QWEN_ASR, QWEN_ALIGNER, QWEN_ASR)
+_WHISPER = (WHISPER, None, WHISPER)
 
 PROFILES = (
-    Profile("large", "高階", 11_000, 32_000, QWEN_ASR, QWEN_ALIGNER, QWEN_ASR, True, True, 16_384),
-    Profile("medium", "標準", 7_168, 15_000, WHISPER, None, WHISPER, True, True, 8_192),
-    Profile("small", "精簡", 3_800, 7_500, WHISPER, None, WHISPER, True, False, 8_192),
-    Profile("cpu", "只用 CPU", 0, 0, WHISPER, None, None, False, False, 8_192),
+    Profile("largest", "頂級", 18_000, 90_000, *_QWEN, True, QWEN_27B, True),
+    Profile("large", "高階", 11_000, 32_000, *_QWEN, True, QWEN_9B, True),
+    Profile("medium", "標準", 7_168, 15_000, *_WHISPER, True, QWEN_9B, True),
+    Profile("small", "精簡", 3_800, 7_500, *_WHISPER, True, QWEN_9B, False),
+    Profile("cpu", "只用 CPU", 0, 0, WHISPER, None, None, False, QWEN_9B, False),
 )
 """From the most demanding to the one that runs anywhere."""
 
@@ -126,7 +135,7 @@ def _stages(profile: Profile, platform: Platform, registry: Registry) -> Mapping
         Role.ALIGNER: (registry.model(profile.aligner) if profile.aligner else None, asr_device),
         Role.LIVE: (registry.model(profile.live) if profile.live else None, asr_device),
         Role.VAD: (registry.model(SILERO), Device.CPU),
-        Role.LANGUAGE_MODEL: (registry.model(QWEN_LLM), llm_device),
+        Role.LANGUAGE_MODEL: (registry.model(profile.language_model), llm_device),
         Role.DIARIZATION: (registry.model(NEMOTRON), Device.CPU),
     }
     return {
