@@ -73,11 +73,19 @@ def write_wav(wav: Path, sounds: Iterable[Pcm]) -> None:
             out.writeframes(sound.tobytes())
 
 
-def speech(vad: SileroVad, sound: Pcm) -> list[Span]:
+def speech(vad: SileroVad, sound: Pcm, played: Pcm | None = None) -> list[Span]:
+    """`played` is what the computer played, when `sound` is the microphone's, as in the app."""
     with TemporaryDirectory() as folder:
-        wav = Path(folder) / "track.wav"
+        wav, other = Path(folder) / "track.wav", Path(folder) / "played.wav"
         write_wav(wav, [sound])
-        return vad.speech(wav, progress=lambda _: None, cancel=Event())
+        if played is not None:
+            write_wav(other, [played])
+        return vad.speech(
+            wav,
+            played=None if played is None else other,
+            progress=lambda _: None,
+            cancel=Event(),
+        )
 
 
 def covered(spans: list[Span], length_ms: int, around_ms: int = 0) -> NDArray[np.bool_]:
@@ -94,7 +102,7 @@ def measure(job: tuple[Path, str, str]) -> dict[str, NDArray[np.int64]]:
     vad = SileroVad(model)
     case = make(name, condition)
     mic, system = pcm(case.mic), pcm(case.system)
-    found = {way: speech(vad, sound) for way, sound in ways(mic, system).items()}
+    found = {way: speech(vad, sound, system) for way, sound in ways(mic, system).items()}
     length_ms = len(mic) * 1000 // RATE
     user, others = speech(vad, pcm(case.user)), speech(vad, system)
     mine, near_mine = covered(user, length_ms), covered(user, length_ms, 300)
